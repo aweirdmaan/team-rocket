@@ -5,7 +5,8 @@
   "scripts": {
     "eval:gates": "promptfoo eval -c gates.yaml --no-cache",
     "eval:archon": "promptfoo eval -c archon.yaml",
-    "validate": "promptfoo validate config -c gates.yaml && promptfoo validate config -c archon.yaml"
+    "validate": "promptfoo validate config -c gates.yaml && promptfoo validate config -c archon.yaml && promptfoo validate config -c kirocrew.yaml",
+    "eval:kirocrew": "promptfoo eval -c kirocrew.yaml"
   },
   "devDependencies": {
     "promptfoo": "0.126.0"

@@ -17,4 +17,4 @@ Create the missing tasks: `bd create --type=task --parent=<epic>`, real dependen
 
 If the story has an external id, post the approved plan summary there: `{{TR}} jira comment <KEY> <file>`.
 
-Write the story id to `{{ARTIFACTS}}/story-id`.
+{{STORY_ID_OUT}}

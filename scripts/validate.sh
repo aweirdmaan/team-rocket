@@ -18,8 +18,25 @@ bad()  { printf 'FAIL  %s\n' "$1"; fail=1; }
 echo "== .archon/ is generated from core/ =="
 if python3 scripts/build_archon.py --check; then ok ".archon matches core/ + interfaces/archon/"; else bad ".archon drifted: run python3 scripts/build_archon.py"; fi
 
+if python3 scripts/build_kirocrew.py --check; then ok "interfaces/kirocrew matches core/"; else bad "interfaces/kirocrew drifted: run python3 scripts/build_kirocrew.py"; fi
+
 echo "== no unresolved {{TOKENS}} in generated prompts =="
-if grep -rn '{{[A-Z_]*}}' .archon/commands >/dev/null 2>&1; then bad "unresolved token in .archon/commands"; else ok "all tokens resolved"; fi
+if grep -rn '{{[A-Z_]*}}' .archon/commands interfaces/kirocrew/skills >/dev/null 2>&1; then bad "unresolved token in generated prompts"; else ok "all tokens resolved"; fi
+
+echo "== KiroCrew app manifest =="
+if python3 - <<'PY'
+import json, os, sys
+m = json.load(open("interfaces/kirocrew/app.json"))
+root = "interfaces/kirocrew"
+missing = [p for p in m["agents"] + [s + "/SKILL.md" for s in m["skills"]] if not os.path.isfile(os.path.join(root, p))]
+missing += [] if os.path.isfile(os.path.join(root, "ui", m["ui"]["entry"])) else ["ui/" + m["ui"]["entry"] + " (run: cd interfaces/kirocrew/ui && npm run build)"]
+skills = {d for d in os.listdir(os.path.join(root, "skills"))}
+unlisted = sorted(skills - {os.path.basename(s) for s in m["skills"]})
+if missing or unlisted:
+    print("missing:", missing, "unlisted skills:", unlisted)
+    sys.exit(1)
+PY
+then ok "app.json lists every agent, skill and the built UI"; else bad "app.json out of step with interfaces/kirocrew"; fi
 
 echo "== unit tests =="
 if python3 -m unittest discover -s tests >/dev/null 2>&1; then ok "tests/"; else bad "tests/ (run: python3 -m unittest discover -s tests)"; fi

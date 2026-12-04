@@ -101,7 +101,17 @@ Deviations from §0, for your review:
   `labels`, `id`) is an assumption pinned only by stub tests. First thing to
   verify on your machine.
 
-Next: PR-1 (KiroCrew plugin), PR-2 (Claude Code plugin). Reminder owed: Q15
+**PR-1 (KiroCrew app): built on `feat/kirocrew-plugin`.** Installed from a local
+path with the real `kirocrew` (0.14.0) into an isolated home: manifest accepted,
+22 skills registered, in-gateway routes served (`GET/POST` through a real gateway
+session: create, answer, approve refused with open questions, play accepted).
+Not verified: a full agent turn (no model credentials in the sandbox), the UI in a
+browser, and `tsc` against the SDK types (served only by a running gateway).
+The engine clones the story's `- Repo:` into `{APP_DATA}/work/<story>` before
+discover (tested against a real local git repo) and runs each step's turn there
+through the host's turn pool. Open items: no native Jira connector (Jira uses env
+credentials); `ctx.turns.pool` was not exercised against a real agent;
+auto-improvement is deliberately not used. Next: PR-2 (Claude Code plugin). Reminder owed: Q15
 (opinions / failure modes content).
 
 ---

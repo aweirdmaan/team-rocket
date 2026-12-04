@@ -1,0 +1,17 @@
+description: team-rocket step evals against the KiroCrew app's own skills and agent prompts (needs ANTHROPIC_API_KEY, TR_EVAL_MODEL)
+prompts:
+  - id: file://prompts/step.py:build
+    label: kirocrew
+    config:
+      commands_dir: ../../interfaces/kirocrew/skills
+      prefix: team-rocket-
+      layout: skill
+      agents_dir: ../../interfaces/kirocrew/agents
+      pipeline: ../../core/pipeline.json
+providers:
+  - id: file://providers/claude.py
+defaultTest:
+  options:
+    provider: file://providers/claude.py
+tests:
+  - file://cases/steps.yaml
