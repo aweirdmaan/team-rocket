@@ -5,8 +5,8 @@ All notable changes to team-rocket are documented here. Format loosely follows
 
 ## [3.0.0]
 
-One core, independent interfaces: the core, the Archon interface and the
-KiroCrew app. The Claude Code plugin follows.
+One core, independent interfaces: the core, the Archon interface, the KiroCrew
+app and the Claude Code plugin.
 
 ### Added
 - `core/`: the process, written once. 20 canonical step prompts with host
@@ -32,6 +32,10 @@ KiroCrew app. The Claude Code plugin follows.
   routes for answers, approval and proposals, 22 generated skills, three agents.
   Reuses the knowledge layer (`local_knowledge_search`) and lessons (`learn_add`,
   `/api/lessons`). Installable from a local path, no registry.
+
+- Claude Code plugin (`interfaces/claude/`): 22 skills, `meowth` / `jessie` /
+  `james` subagents, `/team-rocket:*` commands, auto-memory lessons, optional
+  agent teams, and a hook that denies agents running `tr.py approve`.
 
 ### Changed
 - `.archon/` is generated from `core/` and `interfaces/archon/`.

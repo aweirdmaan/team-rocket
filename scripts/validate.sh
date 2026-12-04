@@ -20,8 +20,17 @@ if python3 scripts/build_archon.py --check; then ok ".archon matches core/ + int
 
 if python3 scripts/build_kirocrew.py --check; then ok "interfaces/kirocrew matches core/"; else bad "interfaces/kirocrew drifted: run python3 scripts/build_kirocrew.py"; fi
 
+if python3 scripts/build_claude.py --check; then ok "interfaces/claude matches core/"; else bad "interfaces/claude drifted: run python3 scripts/build_claude.py"; fi
+
+echo "== Claude Code plugin =="
+if command -v claude >/dev/null 2>&1; then
+  if claude plugin validate interfaces/claude >/dev/null 2>&1; then ok "claude plugin validate"; else bad "claude plugin validate"; fi
+else
+  note "(claude not installed - skipped plugin validate)"
+fi
+
 echo "== no unresolved {{TOKENS}} in generated prompts =="
-if grep -rn '{{[A-Z_]*}}' .archon/commands interfaces/kirocrew/skills >/dev/null 2>&1; then bad "unresolved token in generated prompts"; else ok "all tokens resolved"; fi
+if grep -rn '{{[A-Z_]*}}' .archon/commands interfaces/kirocrew/skills interfaces/claude/skills interfaces/claude/commands interfaces/claude/agents >/dev/null 2>&1; then bad "unresolved token in generated prompts"; else ok "all tokens resolved"; fi
 
 echo "== KiroCrew app manifest =="
 if python3 - <<'PY'

@@ -28,8 +28,10 @@ def build(context):
     text = path.read_text(encoding="utf-8")
     if cfg.get("agents_dir"):  # the agent's own prompt carries conventions the step relies on
         roles = json.loads((HERE / cfg["pipeline"]).read_text(encoding="utf-8"))["roles"]
-        agent = json.loads((HERE / cfg["agents_dir"] / (roles[step] + ".json")).read_text(encoding="utf-8"))
-        text = "AGENT PROMPT\n" + agent["prompt"] + "\n\nSKILL\n" + text
+        agent_file = HERE / cfg["agents_dir"] / (roles[step] + cfg.get("agent_ext", ".json"))
+        raw = agent_file.read_text(encoding="utf-8")
+        prompt = json.loads(raw)["prompt"] if agent_file.suffix == ".json" else raw  # .md: the file is the prompt
+        text = "AGENT PROMPT\n" + prompt + "\n\nSKILL\n" + text
     user = "FIXTURE\n=======\n" + context["vars"]["fixture"]
     return json.dumps(
         [

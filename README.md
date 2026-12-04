@@ -25,6 +25,7 @@ core/                       the process. Interfaces only add glue.
   tr/tr.py                  the deterministic half: gates, approval, Jira, loop status
   render.py                 fills a step's tokens for a host
 interfaces/archon/          workflows (the Archon glue)
+interfaces/claude/          Claude Code plugin: skills, subagents, commands, hook (generated except hooks/ and command-src/)
 interfaces/kirocrew/        App Kit app: manifest, agents, skills (generated), backend (engine + routes), ui/
 .archon/                    GENERATED from core/ + interfaces/archon/ (python3 scripts/build_archon.py)
 evals/                      promptfoo: shared cases, per-interface configs
@@ -76,6 +77,25 @@ Native KiroCrew features it reuses, and the one it does not:
 | Auto-improvement | not used: it is a repo metric loop and is leaving core; learning goes through lessons instead |
 
 Agents work in a clone under the app's data directory (`{APP_DATA}/work/<story>`), because App Kit confines an app's agent turns to its own data directory.
+
+## Claude Code plugin
+
+`interfaces/claude/` is a Claude Code plugin: 22 skills (generated from `core/steps`), the three roles as subagents (`meowth` and `jessie` on `opus`, `james` on `sonnet`), six slash commands, and a hook. It needs nothing from Archon or KiroCrew.
+
+```bash
+make build
+claude --plugin-dir interfaces/claude          # or install it from a marketplace
+```
+
+| Command | Does |
+|---|---|
+| `/team-rocket:plan <story>` | gather through grapes; stops at the approval gate |
+| `/team-rocket:implement <id>` | approval gate, handover, build loop, verify, fix, confirm, PRs, report, retro |
+| `/team-rocket:review <pr>` | review comments become approvable subtasks; approved ones resolve on the PR |
+| `/team-rocket:prove`, `/team-rocket:dev-done` | the opt-in proof and the nothing-owed check |
+| `/team-rocket:proposals` | approve or reject learning proposals; approved ones are saved to auto memory |
+
+Native Claude Code features it reuses: subagents with a fresh context per step (jessie's critique never runs in the author's context), agent teams for the build loop when `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` (experimental, interactive sessions only), auto memory for approved lessons, `bin/` on PATH for `tr.py`, and the project's own `gh`/Jira MCP for tracker access. A `PreToolUse` hook denies any Bash command that runs `tr.py approve`: approval stays the human's act. The hook is a tripwire for the honest mistake; the real guarantee is that the approval gate hashes the plan.
 
 ## A grape
 

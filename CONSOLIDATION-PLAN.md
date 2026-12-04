@@ -111,7 +111,13 @@ The engine clones the story's `- Repo:` into `{APP_DATA}/work/<story>` before
 discover (tested against a real local git repo) and runs each step's turn there
 through the host's turn pool. Open items: no native Jira connector (Jira uses env
 credentials); `ctx.turns.pool` was not exercised against a real agent;
-auto-improvement is deliberately not used. Next: PR-2 (Claude Code plugin). Reminder owed: Q15
+auto-improvement is deliberately not used.
+
+**PR-2 (Claude Code plugin): built on `feat/claude-plugin`** (stacked on PR-1 in
+git because core changed there; the interface itself shares nothing with KiroCrew
+or Archon). `claude plugin validate` passes (one cosmetic warning: no icon); the
+approval guard hook is unit-tested. Not run: the plugin inside a live Claude Code
+session (no model call made), and agent teams (experimental). Reminder owed: Q15
 (opinions / failure modes content).
 
 ---
