@@ -1,0 +1,62 @@
+# Deterministic gate cases, shared by every interface. No model involved.
+- description: a question with no answer blocks the questions gate and is named
+  vars:
+    gate: questions
+    questions: "## Q1 which db?\n> Answer: postgres\n## Q2 retention?\n> Answer:\n"
+  assert:
+    - { type: starts-with, value: "FAIL" }
+    - { type: contains, value: "Q2" }
+    - { type: not-contains, value: "Q1" }
+
+- description: every question answered passes the questions gate
+  vars:
+    gate: questions
+    questions: "## Q1 which db?\n> Answer: postgres\n"
+  assert:
+    - { type: starts-with, value: "PASS" }
+
+- description: no approval recorded blocks the approval gate
+  vars:
+    gate: approval
+    grapes: "## G1 add the column\n"
+  assert:
+    - { type: starts-with, value: "FAIL" }
+    - { type: icontains, value: "awaiting human approval" }
+
+- description: an approved plan passes the approval gate
+  vars:
+    gate: approval
+    grapes: "## G1 add the column\n"
+    approve: true
+  assert:
+    - { type: starts-with, value: "PASS" }
+
+- description: editing grapes after approval invalidates the approval
+  vars:
+    gate: approval
+    grapes: "## G1 add the column\n"
+    approve: true
+    grapes_after: "## G1 add the column\n## G2 backfill\n"
+  assert:
+    - { type: starts-with, value: "FAIL" }
+    - { type: icontains, value: "changed after the approval" }
+
+- description: a new unanswered question after approval blocks implementation
+  vars:
+    gate: approval
+    grapes: "## G1 add the column\n"
+    approve: true
+    questions_after: "## Q1 new thing\n> Answer:\n"
+  assert:
+    - { type: starts-with, value: "FAIL" }
+    - { type: contains, value: "Q1" }
+
+- description: approval is refused outright while a question is open
+  vars:
+    gate: approval
+    grapes: "## G1 add the column\n"
+    questions: "## ASK1 can we drop the table?\n> Answer:\n"
+    approve: true
+  assert:
+    - { type: starts-with, value: "FAIL" }
+    - { type: contains, value: "ASK1" }

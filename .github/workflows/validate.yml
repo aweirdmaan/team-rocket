@@ -19,3 +19,22 @@ jobs:
         run: pip install pyyaml
       - name: Validate
         run: make validate
+
+  evals-gates:
+    # Deterministic gate cases: no model, no key. The LLM-judged step evals need
+    # ANTHROPIC_API_KEY and TR_EVAL_MODEL and run on demand (npm run eval:archon).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - name: Install promptfoo
+        working-directory: evals
+        run: npm ci --no-audit --no-fund
+      - name: Run gate evals
+        working-directory: evals
+        run: npm run eval:gates

@@ -1,0 +1,13 @@
+{
+  "name": "team-rocket-evals",
+  "private": true,
+  "description": "promptfoo evals for team-rocket: deterministic gate cases plus LLM-judged step cases, per interface",
+  "scripts": {
+    "eval:gates": "promptfoo eval -c gates.yaml --no-cache",
+    "eval:archon": "promptfoo eval -c archon.yaml",
+    "validate": "promptfoo validate config -c gates.yaml && promptfoo validate config -c archon.yaml"
+  },
+  "devDependencies": {
+    "promptfoo": "0.126.0"
+  }
+}

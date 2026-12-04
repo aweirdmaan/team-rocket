@@ -15,6 +15,15 @@ note() { printf '  %s\n' "$1"; }
 ok()   { printf 'PASS  %s\n' "$1"; }
 bad()  { printf 'FAIL  %s\n' "$1"; fail=1; }
 
+echo "== .archon/ is generated from core/ =="
+if python3 scripts/build_archon.py --check; then ok ".archon matches core/ + interfaces/archon/"; else bad ".archon drifted: run python3 scripts/build_archon.py"; fi
+
+echo "== no unresolved {{TOKENS}} in generated prompts =="
+if grep -rn '{{[A-Z_]*}}' .archon/commands >/dev/null 2>&1; then bad "unresolved token in .archon/commands"; else ok "all tokens resolved"; fi
+
+echo "== unit tests =="
+if python3 -m unittest discover -s tests >/dev/null 2>&1; then ok "tests/"; else bad "tests/ (run: python3 -m unittest discover -s tests)"; fi
+
 echo "== workflow YAML parses =="
 if python3 -c "import yaml" 2>/dev/null; then
   while IFS= read -r y; do
@@ -39,7 +48,8 @@ done < <(grep -h '^\s*command:' .archon/workflows/*.yaml | sed 's/.*command:[[:s
 
 echo "== artifacts exist =="
 for f in .archon/team-rocket/opinions.md .archon/team-rocket/philosophy.md \
-         .archon/team-rocket/failure-modes.md .archon/team-rocket/beads-dir.example; do
+         .archon/team-rocket/failure-modes.md .archon/team-rocket/beads-dir.example \
+         .archon/team-rocket/tr.py; do
   if [ -f "$f" ]; then ok "$f"; else bad "$f (missing)"; fi
 done
 

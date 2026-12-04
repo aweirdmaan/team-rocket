@@ -1,0 +1,85 @@
+# team-rocket-implement: turn an approved plan into verified PRs.
+# Refuses to start unless the human approved the CURRENT grapes.md and every
+# question is answered. Approval is `tr.py approve <story-id>`, never a prompt.
+name: team-rocket-implement
+description: |
+  Use when: team-rocket-plan finished, the questions are answered, and the human
+  ran `tr.py approve <story-id>`.
+  Input: the story id.
+  Output: verified, stacked PRs and a beads trail of every decision. A story with
+  only blocked work left parks for a human instead of looping.
+
+nodes:
+  - id: approval
+    command: team-rocket-approval
+    model: medium
+    context: fresh
+
+  - id: approval-gate
+    depends_on: [approval]
+    bash: "head -1 \"$ARTIFACTS_DIR/approve-verdict\" | grep -qx PASS || { cat \"$ARTIFACTS_DIR/approve-verdict\" >&2; exit 1; }"
+
+  - id: handover
+    command: team-rocket-handover
+    depends_on: [approval-gate]
+    model: large
+    context: fresh
+
+  - id: implement
+    depends_on: [handover]
+    model: medium
+    loop:
+      prompt: |
+        Follow .archon/commands/team-rocket-implement.md for one grape.
+        When the story has no open tasks left, end your reply with exactly:
+        <promise>ALL_TASKS_COMPLETE</promise>
+        Otherwise NEVER write that token anywhere, even negated - the
+        harness also matches the bare token at end-of-output.
+      until: ALL_TASKS_COMPLETE
+      max_iterations: 25
+      fresh_context: true
+
+  # A parked story (only blocked work left) must not be verified or shipped.
+  - id: park-gate
+    depends_on: [implement]
+    bash: "[ ! -f \"$ARTIFACTS_DIR/parked\" ] || { echo 'story parked: blocked work needs a human' >&2; cat \"$ARTIFACTS_DIR/parked\" >&2; exit 1; }"
+
+  - id: verify
+    command: team-rocket-verify
+    depends_on: [park-gate]
+    model: large
+    context: fresh
+
+  - id: fix
+    command: team-rocket-fix
+    depends_on: [verify]
+    model: medium
+    context: fresh
+
+  - id: confirm
+    command: team-rocket-confirm
+    depends_on: [fix]
+    model: large
+    context: fresh
+
+  - id: ship-gate
+    depends_on: [confirm]
+    bash: "head -1 \"$ARTIFACTS_DIR/confirm-verdict\" | grep -qx PASS || { cat \"$ARTIFACTS_DIR/confirm-verdict\" >&2; exit 1; }"
+
+  - id: pr
+    command: team-rocket-pr
+    depends_on: [ship-gate]
+    model: medium
+    context: fresh
+
+  - id: report
+    command: team-rocket-report
+    depends_on: [pr]
+    model: medium
+    context: fresh
+
+  - id: retro
+    command: team-rocket-retro
+    depends_on: [report]
+    model: medium
+    context: fresh

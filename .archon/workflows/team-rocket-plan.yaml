@@ -1,23 +1,59 @@
 # team-rocket-plan: understand the story and produce a plan for human approval.
-# The human gate is structural: this workflow ENDS with open questions on the
-# beads epic. Answer them there, then run team-rocket-implement. Nothing is built
-# until you do.
+# The human gate is structural: this workflow ENDS with questions.md and grapes.md
+# in the story directory. The human answers the questions and runs
+# `tr.py approve`. Nothing is built until they do.
 name: team-rocket-plan
 description: |
   Use when: a story needs a cited plan before anything is built.
-  Input: a story id (beads or external tracker) or a story description.
-  Output: a beads epic carrying the plan draft, every decision with evidence,
-  and one batch of open questions for the human. Answer them, then run
-  team-rocket-implement.
+  Input: a Jira key, a story id, or a story description.
+  Output: a story directory (.team-rocket/stories/<id>/) with story, discovery,
+  design, critique, spec, questions and grapes, plus a beads epic. Answer the
+  questions in questions.md, approve, then run team-rocket-implement.
 
 nodes:
-  - id: ideate
-    command: team-rocket-ideate
+  - id: gather
+    command: team-rocket-gather
     model: large
     context: fresh
 
-  - id: plan
-    command: team-rocket-plan
-    depends_on: [ideate]
+  - id: discover
+    command: team-rocket-discover
+    depends_on: [gather]
+    model: large
+    context: fresh
+
+  - id: groom
+    command: team-rocket-groom
+    depends_on: [discover]
+    model: large
+    context: fresh
+
+  - id: design
+    command: team-rocket-design
+    depends_on: [groom]
+    model: large
+    context: fresh
+
+  - id: critique
+    command: team-rocket-critique
+    depends_on: [design]
+    model: large
+    context: fresh
+
+  - id: revise
+    command: team-rocket-revise
+    depends_on: [critique]
+    model: large
+    context: fresh
+
+  - id: specs
+    command: team-rocket-specs
+    depends_on: [revise]
+    model: large
+    context: fresh
+
+  - id: grapes
+    command: team-rocket-grapes
+    depends_on: [specs]
     model: large
     context: fresh

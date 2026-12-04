@@ -1,0 +1,14 @@
+description: team-rocket step evals against the Archon interface's own prompts (needs ANTHROPIC_API_KEY, TR_EVAL_MODEL)
+prompts:
+  - id: file://prompts/step.py:build
+    label: archon
+    config:
+      commands_dir: ../../.archon/commands
+      prefix: team-rocket-
+providers:
+  - id: file://providers/claude.py
+defaultTest:
+  options:
+    provider: file://providers/claude.py
+tests:
+  - file://cases/steps.yaml

@@ -1,0 +1,22 @@
+# team-rocket-review: a human reviewed the PR. Collect each comment as an
+# approvable review subtask, then resolve the approved ones on the existing PR
+# branch. Rerun-safe: run it again after approving subtasks.
+name: team-rocket-review
+description: |
+  Use when: a human left review comments on a team-rocket PR.
+  Input: the PR URL (and the story id if the PR is not listed in any grapes.md).
+  Output: review subtasks (R1, R2, ...) with a recommendation each; approved
+  ones resolved on the existing PR with thread replies; recurring themes filed
+  as improvement proposals.
+
+nodes:
+  - id: collect
+    command: team-rocket-review-collect
+    model: medium
+    context: fresh
+
+  - id: apply
+    command: team-rocket-review-apply
+    depends_on: [collect]
+    model: medium
+    context: fresh

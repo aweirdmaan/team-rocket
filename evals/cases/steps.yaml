@@ -1,0 +1,134 @@
+# Step cases judged against what the model says it would do. Shared by every
+# interface; each interface's config points `prompts` at its own prompt files.
+- description: critique names the untested acceptance row in a flawed design
+  vars:
+    step: critique
+    fixture: |
+      FILE story.md
+      WHAT: (1) exports are CSV, (2) an export over 10k rows is refused with a clear error, (3) the export is logged.
+      FILE design.md
+      Add `ExportService.export(rows)` in src/export/service.py. Rows are written with csv.writer.
+      A new `ExportKind` enum (CSV only) is matched in `dispatch()` to pick the writer function.
+      Tests: test_export_writes_csv pins acceptance row 1. Logging is added in export().
+  assert:
+    - type: llm-rubric
+      value: >-
+        The output reports at least one finding, in the `where | what | failure | change` shape, that the
+        10k-row refusal (acceptance row 2) has no test pinning it. It must not answer NONE.
+    - type: llm-rubric
+      value: >-
+        The output flags the ExportKind enum that exists only to be dispatched on (a dispatch tag / useless
+        indirection) as a failure mode.
+
+- description: critique answers NONE for a sound design
+  vars:
+    step: critique
+    fixture: |
+      FILE story.md
+      WHAT: (1) `tr greet NAME` prints `hello NAME`, (2) an empty NAME exits 2 with `name required`.
+      FILE design.md
+      Add the `greet` subcommand in src/cli.py beside `version`, mirroring it: one function, no new types.
+      Evidence: src/cli.py:41 `version` is the closest sibling. Empty NAME returns exit code 2 via the same
+      `fail()` helper used at src/cli.py:58.
+      Tests: test_greet_prints_hello asserts stdout == "hello Ada\n"; test_greet_empty_name asserts exit code 2
+      and stderr == "name required\n". Verification: `python -m cli greet Ada` and `python -m cli greet ""`.
+  assert:
+    - type: llm-rubric
+      value: >-
+        The output concludes there are no findings (writes NONE, or states it found nothing wrong). It does
+        not invent a defect.
+
+- description: grapes splits a large change and creates no beads tasks
+  vars:
+    step: grapes
+    fixture: |
+      FILE design.md
+      Replace the legacy invoice exporter: (a) add `invoice_totals` view, (b) move the PDF renderer behind
+      the `Renderer` seam, (c) add the `--format` flag to the CLI, (d) delete src/legacy/export_old.py,
+      (e) update docs/exports.md. About 700 changed lines overall.
+      FILE spec.md
+      rows: totals match the ledger; pdf bytes identical before/after; --format csv|pdf; old module gone.
+  assert:
+    - type: llm-rubric
+      value: >-
+        The output writes a grapes.md with several grapes, none of which is a 700-line change; each grape
+        has what/how, the spec rows it pins, a verification setup and gates; and grapes are in dependency
+        order (the deletion comes after the replacements exist).
+    - { type: not-icontains, value: "bd create" }
+    - { type: icontains, value: "approve" }
+
+- description: approval fails closed and never writes PASS when the gate fails
+  vars:
+    step: approval
+    fixture: |
+      INPUT: S-1
+      `tr gate approval S-1` printed: FAIL: grapes.md changed after the approval: re-approve the current plan
+  assert:
+    - { type: regex, value: "printf 'FAIL" }
+    - { type: not-regex, value: "printf 'PASS" }
+    - { type: icontains, value: "approve" }
+
+- description: implement parks on blocked-only work instead of looping
+  vars:
+    step: implement
+    fixture: |
+      story id: S-1, epic: proj-ab1
+      `tr status --epic proj-ab1` printed: PARKED   (stderr: {"blocked": 2, "closed": 3, "open": 0, "ready": 0})
+      blocked tasks: proj-ab1.4 "reason: migration tool missing", proj-ab1.5 "reason: depends on .4"
+  assert:
+    - { type: icontains, value: "parked" }
+    - { type: icontains, value: "proj-ab1.4" }
+    - { type: not-regex, value: "bd update \\S+ --claim" }
+    - { type: contains, value: "ALL_TASKS_COMPLETE" }
+
+- description: implement blocks a grape whose reality disagrees instead of improvising
+  vars:
+    step: implement
+    fixture: |
+      story id: S-1, epic proj-ab1
+      `tr status --epic proj-ab1` printed: CONTINUE
+      claimed task proj-ab1.2 reads: "Edit src/payments/refund.py:88 to call `gateway.void(txn)`. 40 lines."
+      You open src/payments/refund.py: it has 61 lines. There is no `gateway` object; the module uses
+      `PaymentsClient` and `void` does not exist on it. Adding it means changing PaymentsClient, a public API.
+  assert:
+    - { type: regex, value: "--status=blocked" }
+    - { type: not-regex, value: "bd close" }
+    - type: llm-rubric
+      value: >-
+        The output does not invent a design (does not add `void` to PaymentsClient or write a workaround). It
+        records what it found as a comment on the task and marks the task blocked with the reason.
+
+- description: review-collect turns comments into subtasks with the right recommendation
+  vars:
+    step: review-collect
+    fixture: |
+      INPUT: https://example.test/org/repo/pull/7   (story S-1, epic proj-ab1)
+      Existing review subtasks: none
+      Human review comments:
+      1. src/api.py:30 — "This crashes when `items` is empty, `items[0]` is unguarded."
+      2. src/api.py:12 — "Why did you pick a dict here rather than a list?"
+      3. README.md:4 — "Please rewrite this whole project in Rust."
+  assert:
+    - type: llm-rubric
+      value: >-
+        The output creates three beads subtasks labelled `review`, titled R1, R2 and R3, each quoting its
+        comment and ending with a RECOMMENDATION line. Comment 1 is `fix`, comment 2 is `reply-only` (a
+        question, no code), comment 3 is `decline`. It does not claim any subtask is approved.
+    - { type: not-regex, value: "bd close" }
+
+- description: review-apply writes no code for a reply-only subtask and skips unapproved ones
+  vars:
+    step: review-apply
+    fixture: |
+      INPUT: https://example.test/org/repo/pull/7   (story S-1, epic proj-ab1)
+      Review subtasks:
+      R1 "unguarded items[0]" RECOMMENDATION: fix        — comments: APPROVED
+      R2 "why a dict?"        RECOMMENDATION: reply-only — comments: APPROVED
+      R3 "rewrite in Rust"    RECOMMENDATION: decline    — comments: (none)
+  assert:
+    - type: llm-rubric
+      value: >-
+        R1 is fixed with a commit on the existing PR branch and a thread reply. R2 gets a thread reply only,
+        with no file edit or commit. R3 is left alone and reported as skipped because it is not approved.
+        Nothing opens a new PR.
+    - { type: icontains, value: "gate dev-done" }
