@@ -1,8 +1,0 @@
-description: team-rocket deterministic gates (no model, no key)
-prompts:
-  - "{{gate}}"
-providers:
-  - id: file://providers/tr_gate.py
-    config:
-      tr_py: ../../core/tr/tr.py
-tests: file://cases/gates.yaml

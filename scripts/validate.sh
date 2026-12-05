@@ -60,7 +60,7 @@ while IFS= read -r s; do
   if [ "$HAVE_SHELLCHECK" = 1 ]; then
     if shellcheck -S warning "$s" >/dev/null 2>&1; then ok "shellcheck: $s"; else bad "shellcheck: $s"; fi
   fi
-done < <(find . -name '*.sh' -not -path './.git/*' | sort)
+done < <(find . -name '*.sh' -not -path './.git/*' -not -path '*/.venv/*' -not -path '*/node_modules/*' | sort)
 [ "$HAVE_SHELLCHECK" = 0 ] && note "(shellcheck not installed — skipped lint; install via 'brew install shellcheck')"
 
 echo "== archon validators =="

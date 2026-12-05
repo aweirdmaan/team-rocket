@@ -20,21 +20,20 @@ jobs:
       - name: Validate
         run: make validate
 
-  evals-gates:
-    # Deterministic gate cases: no model, no key. The LLM-judged step evals need
-    # ANTHROPIC_API_KEY and TR_EVAL_MODEL and run on demand (npm run eval:archon).
+  evals-inspect-smoke:
+    # The model-free half of the Inspect evals: the task loads, every case names a real step prompt,
+    # and the scorer runs end to end against the mock model. Judged runs need a provider key and a
+    # model you choose (see evals/tasks.py) and run on demand, never here.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.x"
-      - name: Install promptfoo
+          python-version: "3.12"
+      - name: Install Inspect
+        run: pip install -r evals/requirements.txt
+      - name: Pin the case loader and scorer helpers
+        run: python -m unittest discover -s tests -p "test_eval_checks.py"
+      - name: Run the task against the mock model
         working-directory: evals
-        run: npm ci --no-audit --no-fund
-      - name: Run gate evals
-        working-directory: evals
-        run: npm run eval:gates
+        run: inspect eval tasks.py --model mockllm/model --limit 1 --log-dir /tmp/inspect-logs

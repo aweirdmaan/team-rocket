@@ -26,8 +26,8 @@ core/                       the process. Interfaces only add glue.
   render.py                 fills a step's tokens for a host
 interfaces/archon/          workflows (the Archon glue)
 .archon/                    GENERATED from core/ + interfaces/archon/ (python3 scripts/build_archon.py)
-evals/                      promptfoo: shared cases, per-interface configs
-tests/                      unit tests for tr.py
+evals/                      Inspect AI: step-prompt evals (tasks.py), shared cases, per-interface prompts
+tests/                      unit tests for tr.py, plus the deterministic gate cases (test_gate_cases.py)
 ```
 
 A step's prompt text exists once, in `core/steps/`. `.archon/` is generated and committed (Archon finds it from the repo root; you install by copying it). Edit `core/`, then `python3 scripts/build_archon.py`; `make validate` fails if `.archon/` drifted.
@@ -117,9 +117,12 @@ archon workflow run team-rocket-dev-done "PROJ-123"
 ```bash
 make validate                          # drift check, unit tests, YAML, shellcheck, archon validators
 python3 scripts/build_archon.py        # regenerate .archon/ after editing core/
-cd evals && npm install
-npm run eval:gates                     # deterministic, no key
-ANTHROPIC_API_KEY=... TR_EVAL_MODEL=... npm run eval:archon   # LLM-judged steps
+python3 -m unittest discover -s tests   # tr.py unit tests + the 16 gate cases on every copy of tr.py (no model, no key)
+
+# Step-prompt evals (Inspect AI, Python 3.10+, a model you choose, your provider's key)
+cd evals && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+.venv/bin/inspect eval tasks.py --model <provider/model> [-T interface=archon] [-T step=challenge]
+.venv/bin/inspect view                 # the local viewer
 ```
 
 ## Requirements
