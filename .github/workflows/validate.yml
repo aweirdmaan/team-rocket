@@ -21,9 +21,9 @@ jobs:
         run: make validate
 
   evals-inspect-smoke:
-    # The model-free half of the Inspect evals: the task loads, every case names a real step prompt,
-    # and the scorer runs end to end against the mock model. Judged runs need a provider key and a
-    # model you choose (see evals/tasks.py) and run on demand, never here.
+    # The model-free half of the Inspect evals, on every PR: the cases load and tell good from bad,
+    # and the tasks (steps, calibration, agents) and report.py run end to end against the mock model.
+    # Judged runs need a provider key and a model you choose: see evals-judged.yml.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -32,8 +32,5 @@ jobs:
           python-version: "3.12"
       - name: Install Inspect
         run: pip install -r evals/requirements.txt
-      - name: Pin the case loader and scorer helpers
-        run: python -m unittest discover -s tests -p "test_eval_checks.py"
-      - name: Run the task against the mock model
-        working-directory: evals
-        run: inspect eval tasks.py --model mockllm/model --limit 1 --log-dir /tmp/inspect-logs
+      - name: Case, task and report tests
+        run: python -m unittest discover -s tests -p "test_eval_checks.py" && python -m unittest discover -s tests -p "test_inspect_tasks.py"

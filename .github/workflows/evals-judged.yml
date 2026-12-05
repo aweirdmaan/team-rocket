@@ -1,0 +1,49 @@
+name: evals-judged
+
+# Model-judged evals: on demand and weekly, never on a PR. Needs the repository secret
+# ANTHROPIC_API_KEY and the repository variable TR_EVAL_MODEL (the model under test; there is no
+# default, so a run never silently uses a model nobody chose). TR_JUDGE_MODEL is optional: a different,
+# stronger judge. Without the key the job is skipped, not failed.
+on:
+  workflow_dispatch:
+    inputs:
+      split:
+        description: dev, holdout, or empty for both
+        default: ""
+  schedule:
+    - cron: "0 5 * * 1"
+
+jobs:
+  judged:
+    runs-on: ubuntu-latest
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      MODEL: ${{ vars.TR_EVAL_MODEL }}
+      JUDGE: ${{ vars.TR_JUDGE_MODEL }}
+    steps:
+      - name: Skip without a key and a model
+        if: env.ANTHROPIC_API_KEY == '' || env.MODEL == ''
+        run: echo "ANTHROPIC_API_KEY or TR_EVAL_MODEL is not set; skipping the judged evals" && exit 0
+      - uses: actions/checkout@v4
+        if: env.ANTHROPIC_API_KEY != '' && env.MODEL != ''
+      - uses: actions/setup-python@v5
+        if: env.ANTHROPIC_API_KEY != '' && env.MODEL != ''
+        with:
+          python-version: "3.12"
+      - name: Run the judge calibration, steps (3 epochs) and agent cases
+        if: env.ANTHROPIC_API_KEY != '' && env.MODEL != ''
+        working-directory: evals
+        run: |
+          pip install -r requirements.txt
+          ROLE=""; [ -n "$JUDGE" ] && ROLE="--model-role grader=$JUDGE"
+          SPLIT="${{ github.event.inputs.split }}"; ARGS=""; [ -n "$SPLIT" ] && ARGS="-T split=$SPLIT"
+          inspect eval tasks.py@calibration tasks.py@steps tasks.py@agents --model "anthropic/$MODEL" $ROLE $ARGS --log-dir logs
+      - name: Compare with the baseline and the token budget
+        if: env.ANTHROPIC_API_KEY != '' && env.MODEL != ''
+        working-directory: evals
+        run: python report.py logs/*.eval --baseline baseline.json --max-tokens 3000000
+      - uses: actions/upload-artifact@v4
+        if: always() && env.ANTHROPIC_API_KEY != '' && env.MODEL != ''
+        with:
+          name: inspect-logs
+          path: evals/logs

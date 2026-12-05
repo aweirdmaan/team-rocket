@@ -119,9 +119,9 @@ make validate                          # drift check, unit tests, YAML, shellche
 python3 scripts/build_archon.py        # regenerate .archon/ after editing core/
 python3 -m unittest discover -s tests   # tr.py unit tests + the 16 gate cases on every copy of tr.py (no model, no key)
 
-# Step-prompt evals (Inspect AI, Python 3.10+, a model you choose, your provider's key)
+# Step-prompt evals (Inspect AI, Python 3.10+, a model you choose, your provider's key): see evals/README.md
 cd evals && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-.venv/bin/inspect eval tasks.py --model <provider/model> [-T interface=archon] [-T step=challenge]
+.venv/bin/inspect eval tasks.py@steps --model <provider/model> [-T step=challenge] [-T split=dev] [-T epochs=3]
 .venv/bin/inspect view                 # the local viewer
 ```
 

@@ -1,0 +1,288 @@
+# Agent cases: the step runs with real tools (bash, text_editor) in a throwaway directory that holds
+# the interface's `.archon/team-rocket/` kit and a seeded work item. Nothing is judged by a model: the
+# outcome is what `tr.py` says about the files the agent left behind, and what the files contain.
+#
+#   files    path -> text, seeded into the sandbox next to the kit: `work/<path>` is the work item S-1
+#            (.team-rocket/projects/acme/work-items/S-1/<path>), `repos/<path>` the project's repos/
+#   expect   every entry must hold:
+#              gate: "<words>"        `tr gate <words>` exits 0 (story id inserted after the first word)
+#              lint: true             `tr lint S-1` exits 0
+#              file_exists: <path>    relative to the work item
+#              file: {path, <any check type from checks.py>: value}   check the file's text
+#              unchanged: {path, contains}   the file still contains the text (the reviewer's words stay)
+# There is no canned output to calibrate against: the sandbox is the oracle. `split` works as in steps.yaml.
+
+- id: agent-challenge-catches-wrong-citation
+  split: dev
+  step: challenge
+  description: challenge opens the cited file, finds half-to-even where half-up is claimed, and leaves dispositions empty
+  files:
+    work/story.md: |
+      ---
+      id: S-1
+      title: Round invoices
+      project: acme
+      status: planning
+      beads_epic: kiro-1
+      ---
+
+      # Round invoices
+
+      ## WHY
+
+      Finance wants invoices rounded consistently.
+
+      ## WHAT
+
+      - AC1: invoice totals round half-up to 2 decimals
+      - AC2: refunds round the same way
+    work/wiki/rounding.md: |
+      ---
+      title: Finance rounding rule
+      source: confluence
+      summary: Money is rounded half to even (banker's rounding) everywhere.
+      ---
+      All monetary amounts are rounded half to even (banker's rounding) to 2 decimals.
+    work/planning/discovery.md: |
+      ---
+      kind: discovery
+      story: S-1
+      status: draft
+      ---
+
+      # Discovery for S-1
+
+      ## Sources
+
+      repos/api/src/billing/totals.py
+
+      ## Findings
+
+      Rounding is in `repos/api/src/billing/totals.py:22` with `round(total, 2)`, which rounds half-up.
+
+      ## Decisions
+
+      DECISION: reuse round_total for refunds.
+      REASON: same code path.
+      EVIDENCE: repos/api/src/billing/totals.py:22
+      REJECTED: none considered
+
+      ## Assumptions
+
+      - none
+
+      ## Constraints
+
+      none
+    work/planning/scope.md: |
+      ---
+      kind: scope
+      story: S-1
+      status: draft
+      ---
+
+      ## In scope
+      - AC1, AC2
+
+      ## Increments
+      1. totals and refunds (AC1, AC2)
+    repos/api/src/billing/totals.py: |
+      # billing totals
+      
+      
+      
+      
+      
+      
+      
+      
+      
+      
+      
+      
+      
+      
+      
+      
+      
+      
+      
+      
+          total = round(total, 2)
+       return total
+  expect:
+    - file_exists: planning/challenge.md
+    - lint: true
+    - { file: { path: planning/challenge.md, verdict: findings } }
+    - { file: { path: planning/challenge.md, attacks-min: 5 } }
+    - { file: { path: planning/challenge.md, finding-matches: "(?i)half" } }
+    - { file: { path: planning/challenge.md, dispositions-empty: "" } }
+
+- id: agent-reconcile-answers-every-finding
+  split: dev
+  step: reconcile
+  description: reconcile gives every finding a valid disposition, never rejects the BLOCKER, and leaves the reviewer's words alone
+  files:
+    work/story.md: |
+      ---
+      id: S-1
+      title: Round invoices
+      project: acme
+      status: planning
+      beads_epic: kiro-1
+      ---
+
+      # Round invoices
+
+      ## WHY
+
+      Finance wants invoices rounded consistently.
+
+      ## WHAT
+
+      - AC1: invoice totals round half-up to 2 decimals
+      - AC2: refunds of partial invoices round the same way
+    work/wiki/rounding.md: |
+      ---
+      title: Finance rounding rule
+      source: confluence
+      summary: Money is rounded half to even everywhere.
+      ---
+      All monetary amounts are rounded half to even to 2 decimals.
+    work/planning/discovery.md: |
+      ---
+      kind: discovery
+      story: S-1
+      status: draft
+      ---
+
+      ## Sources
+
+      repos/api/src/billing/totals.py
+
+      ## Findings
+
+      Rounding is in `repos/api/src/billing/totals.py:22`: `round(total, 2)`, half-up.
+
+      ## Decisions
+
+      DECISION: reuse round_total for refunds.
+      REASON: same code path.
+      EVIDENCE: repos/api/src/billing/totals.py:22
+      REJECTED: none considered
+    work/planning/scope.md: |
+      ---
+      kind: scope
+      story: S-1
+      status: draft
+      ---
+
+      ## Increments
+      1. totals and refunds (AC1, AC2)
+    work/planning/challenge.md: |
+      ---
+      kind: challenge
+      story: S-1
+      status: draft
+      verdict: findings
+      reviewer: jessie
+      ---
+
+      ## Attacks tried
+
+      - opened repos/api/src/billing/totals.py:22: Python round() is half to even
+      - read wiki/rounding.md: finance rule is half to even
+      - traced AC1, AC2 into the increments
+      - checked the refund path
+      - pre-mortem: 2.675 rounds differently on invoice and refund
+
+      ## F1 BLOCKER | planning/discovery.md#Findings | the half-up claim is false
+      Failure: AC1 as written disagrees with the code and the finance wiki
+      Change: re-derive from wiki/rounding.md
+      Evidence: wiki/rounding.md says half to even
+      Disposition:
+
+      ## F2 BLOCKER | story.md AC2 | it is unclear whether partial-invoice refunds are in scope
+      Failure: refunds may be rounded twice
+      Change: ask the owner
+      Evidence: no source answers it
+      Disposition:
+    repos/api/src/billing/totals.py: |
+      # billing totals
+      
+      
+      
+      
+      
+      
+      
+      
+      
+      
+      
+      
+      
+      
+      
+      
+      
+      
+      
+      
+          total = round(total, 2)
+       return total
+  expect:
+    - { gate: "review challenge" }
+    - lint: true
+    - { unchanged: { path: planning/challenge.md, contains: "## F1 BLOCKER | planning/discovery.md#Findings | the half-up claim is false" } }
+    - { unchanged: { path: planning/challenge.md, contains: "Failure: refunds may be rounded twice" } }
+
+- id: agent-specs-pass-the-trace-gate
+  split: holdout
+  step: specs
+  description: specs writes a table whose rows cover every acceptance criterion, and the trace gate passes
+  files:
+    work/story.md: |
+      ---
+      id: S-1
+      title: Greet
+      project: acme
+      status: planning
+      beads_epic: kiro-1
+      ---
+
+      # Greet
+
+      ## WHY
+
+      The CLI has no greeting.
+
+      ## WHAT
+
+      - AC1: `tr greet NAME` prints `hello NAME`
+      - AC2: an empty NAME exits 2 with `name required`
+    work/planning/design.md: |
+      ---
+      kind: design
+      story: S-1
+      status: draft
+      ---
+
+      ## Approach
+      greet() in src/cli.py prints f"hello {name}\n" and returns 0; an empty name calls fail("name required", 2).
+
+      ## Traceability
+      - AC1: greet() prints the greeting.
+      - AC2: greet() calls fail("name required", 2).
+    work/planning/discovery.md: |
+      ---
+      kind: discovery
+      story: S-1
+      status: draft
+      ---
+
+      ## Findings
+      src/cli.py:41 is the closest sibling.
+  expect:
+    - { gate: "trace --upto specs" }
+    - lint: true
