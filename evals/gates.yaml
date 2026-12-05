@@ -1,8 +1,17 @@
-description: team-rocket deterministic gates (no model, no key)
+description: team-rocket deterministic gates (no model, no key), run against core and each interface's own copy of tr.py
 prompts:
   - "{{gate}}"
 providers:
   - id: file://providers/tr_gate.py
+    label: core
     config:
       tr_py: ../../core/tr/tr.py
+  - id: file://providers/tr_gate.py
+    label: archon
+    config:
+      tr_py: ../../.archon/team-rocket/tr.py
+  - id: file://providers/tr_gate.py
+    label: kirocrew
+    config:
+      tr_py: ../../interfaces/kirocrew/backend/tr.py
 tests: file://cases/gates.yaml

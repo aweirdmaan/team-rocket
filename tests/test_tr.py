@@ -82,6 +82,22 @@ class QuestionTests(StoryCase):
         tr.gate_questions(self.d)
 
 
+class SetAnswerTests(StoryCase):
+    def test_answer_replaces_the_blank_and_leaves_other_entries(self):
+        self.write("questions.md", "# t\n\n## Q1 a\nevidence\n> Answer:\n\n## Q2 b\n> Answer: old\nmore\n\n## Q3 c\n")
+        tr.set_answer(self.d, "Q1", "yes")
+        tr.set_answer(self.d, "Q2", "new")
+        tr.set_answer(self.d, "Q3", "third")
+        got = {e["id"]: e["answer"] for e in tr.parse_questions((self.d / "questions.md").read_text())}
+        self.assertEqual(got, {"Q1": "yes", "Q2": "new", "Q3": "third"})
+        self.assertIn("evidence", (self.d / "questions.md").read_text())
+        tr.gate_questions(self.d)
+
+    def test_unknown_question_is_refused(self):
+        with self.assertRaisesRegex(tr.GateFailure, "no question Q9"):
+            tr.set_answer(self.d, "Q9", "x")
+
+
 class ApprovalTests(StoryCase):
     def setUp(self):
         super().setUp()
@@ -164,6 +180,19 @@ class GateTests(StoryCase):
 
     def test_dev_done_passes_when_nothing_is_owed(self):
         tr.gate_dev_done(self.d, "e", fake_bd([task("a", "closed"), task("R1", "closed", ["review"])], []))
+
+
+class BdRunnerTests(unittest.TestCase):
+    def test_runner_targets_one_database_and_reports_failures(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = Path(tmp) / "bd"
+            stub.write_text('#!/bin/sh\nif [ "$1" = fail ]; then echo boom >&2; exit 3; fi\necho "$BEADS_DIR"\n')
+            stub.chmod(0o755)
+            os.environ["TR_BD"] = str(stub)
+            self.addCleanup(os.environ.pop, "TR_BD", None)
+            self.assertEqual(tr.make_bd_runner("/db/one")(["x"]).strip(), "/db/one")
+            with self.assertRaisesRegex(tr.GateFailure, "boom"):
+                tr.make_bd_runner("/db/one")(["fail"])
 
 
 class CliTests(StoryCase):

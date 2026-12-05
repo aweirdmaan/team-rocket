@@ -10,7 +10,7 @@ argument-hint: (reads the story from the run)
 
 Read first: `{{RULES}}/opinions.md`, `{{RULES}}/philosophy.md`, `{{RULES}}/failure-modes.md`, and the project's own docs (CLAUDE.md, TEAM-ROCKET.md, rules files). Then the story directory's `story.md`.
 
-Find everything needed to write the HOW. Read the code the story touches, its siblings, its tests. Cite every source. Write what you found to `discovery.md` in the story directory, and log every decision there and as a beads comment on the epic, in this shape:
+Find everything needed to write the HOW. {{KNOWLEDGE}} Read the code the story touches, its siblings, its tests. Cite every source. Write what you found to `discovery.md` in the story directory, and log every decision there and as a beads comment on the epic, in this shape:
 
 ```
 DECISION: <what>

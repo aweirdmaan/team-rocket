@@ -5,8 +5,8 @@ All notable changes to team-rocket are documented here. Format loosely follows
 
 ## [3.0.0]
 
-One core, independent interfaces. This release covers the core and the Archon
-interface; the KiroCrew app and the Claude Code plugin follow.
+One core, independent interfaces: the core, the Archon interface and the
+KiroCrew app. The Claude Code plugin follows.
 
 ### Added
 - `core/`: the process, written once. 20 canonical step prompts with host
@@ -26,6 +26,12 @@ interface; the KiroCrew app and the Claude Code plugin follow.
   Jira read, comment and transition through one adapter (`tr.py jira`).
 - promptfoo evals: shared deterministic gate cases and LLM-judged step cases.
 - `scripts/build_archon.py`; `make validate` fails if `.archon/` drifted.
+
+- KiroCrew app (`interfaces/kirocrew/`): a Timeline page, per-story pipeline
+  engine (play, pause, resume where it stopped, park on blocked work), owner-gated
+  routes for answers, approval and proposals, 22 generated skills, three agents.
+  Reuses the knowledge layer (`local_knowledge_search`) and lessons (`learn_add`,
+  `/api/lessons`). Installable from a local path, no registry.
 
 ### Changed
 - `.archon/` is generated from `core/` and `interfaces/archon/`.

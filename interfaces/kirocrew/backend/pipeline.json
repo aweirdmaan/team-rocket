@@ -1,0 +1,18 @@
+{
+  "roles": {
+    "gather": "meowth", "discover": "meowth", "groom": "meowth", "design": "meowth",
+    "critique": "jessie", "revise": "meowth", "specs": "meowth", "grapes": "meowth",
+    "approval": "meowth", "handover": "meowth", "prove": "jessie", "implement": "james",
+    "verify": "jessie", "fix": "james", "confirm": "jessie", "pr": "james",
+    "report": "meowth", "retro": "meowth", "review-collect": "meowth", "review-apply": "james",
+    "dev-done": "meowth"
+  },
+  "plan": ["gather", "discover", "groom", "design", "critique", "revise", "specs", "grapes"],
+  "build": ["approval", "handover", "implement", "verify", "fix", "confirm", "pr", "report", "retro"],
+  "loops": ["implement"],
+  "verdicts": {
+    "approval": "approve-verdict",
+    "confirm": "confirm-verdict",
+    "dev-done": "dev-done-verdict"
+  }
+}

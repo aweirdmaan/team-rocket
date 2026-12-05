@@ -15,8 +15,8 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.x"
-      - name: Install PyYAML
-        run: pip install pyyaml
+      - name: Install PyYAML and aiohttp
+        run: pip install pyyaml aiohttp
       - name: Validate
         run: make validate
 
@@ -38,3 +38,19 @@ jobs:
       - name: Run gate evals
         working-directory: evals
         run: npm run eval:gates
+
+  kirocrew-ui:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Test and build the Timeline UI
+        working-directory: interfaces/kirocrew/ui
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+          npm run build
+      - name: dist is committed and current
+        run: git diff --exit-code -- interfaces/kirocrew/ui/dist

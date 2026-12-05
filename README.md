@@ -25,6 +25,7 @@ core/                       the process. Interfaces only add glue.
   tr/tr.py                  the deterministic half: gates, approval, Jira, loop status
   render.py                 fills a step's tokens for a host
 interfaces/archon/          workflows (the Archon glue)
+interfaces/kirocrew/        App Kit app: manifest, agents, skills (generated), backend (engine + routes), ui/
 .archon/                    GENERATED from core/ + interfaces/archon/ (python3 scripts/build_archon.py)
 evals/                      promptfoo: shared cases, per-interface configs
 tests/                      unit tests for tr.py
@@ -51,6 +52,30 @@ approval → handover → implement (loop) → verify → fix → confirm → pr
 - **pr / report / retro**: stacked PRs per grape plus a roll-up, a report of what happened, and what the team learned.
 
 Side workflows: **team-rocket-prove** (opt-in proof of the riskiest assumption), **team-rocket-review** (PR review comments become approvable `R` subtasks; approved ones resolve on the existing PR, `reply-only` means no code), **team-rocket-dev-done** (nothing is owed).
+
+## KiroCrew app
+
+`interfaces/kirocrew/` is a [KiroCrew](https://kiro.dev/crew/) App Kit app: 22 skills (one per step, generated from `core/steps`), three agents (Meowth, Jessie, James), a Timeline page, and in-gateway routes. It runs on its own: no Archon, no beads server, no code from KiroCrew core.
+
+```bash
+make build                                  # regenerate skills/agents and build the UI (dist is committed)
+kirocrew app install "$PWD/interfaces/kirocrew"   # no registry needed: a local path
+kirocrew app enable team-rocket             # a third-party app needs trusting in the dashboard's App Store
+```
+
+What the Timeline does: start a story from a Jira key or a description; one pipeline per story with play, pause and resume at the step it stopped on; answer the planning questions inline; approve the current plan (owner only); stories that park on blocked work show why; recurring review themes appear as learning proposals to approve or reject.
+
+Native KiroCrew features it reuses, and the one it does not:
+
+| Need | Used |
+|---|---|
+| Codebase and doc search | `local_knowledge_search` (the embeddings knowledge layer), named in `discover` |
+| Lessons | `learn_add` from `retro`; an approved proposal is saved through `POST /api/lessons` |
+| Crew | the three agents, run through `ctx.turns` under the host's tool gate, admission and approvals |
+| Jira credentials | **not native**: KiroCrew has no Jira connector (`connections/vendors` has github, microsoft, zoom), so `tr.py jira` reads `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN` |
+| Auto-improvement | not used: it is a repo metric loop and is leaving core; learning goes through lessons instead |
+
+Agents work in a clone under the app's data directory (`{APP_DATA}/work/<story>`), because App Kit confines an app's agent turns to its own data directory.
 
 ## A grape
 
@@ -91,7 +116,7 @@ archon workflow run team-rocket-dev-done "PROJ-123"
 
 ```bash
 make validate                          # drift check, unit tests, YAML, shellcheck, archon validators
-python3 scripts/build_archon.py        # regenerate .archon/ after editing core/
+make build                             # regenerate .archon/ and interfaces/kirocrew/, rebuild the UI
 cd evals && npm install
 npm run eval:gates                     # deterministic, no key
 ANTHROPIC_API_KEY=... TR_EVAL_MODEL=... npm run eval:archon   # LLM-judged steps

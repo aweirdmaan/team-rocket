@@ -100,6 +100,36 @@ def parse_questions(text: str) -> List[Dict[str, object]]:
     return out
 
 
+def set_answer(d: Path, qid: str, text: str) -> None:
+    """Record the human's answer to one question in questions.md (replaces any earlier one)."""
+    q = d / "questions.md"
+    lines = q.read_text(encoding="utf-8").splitlines() if q.is_file() else []
+    out: List[str] = []
+    found = placed = skipping = False
+    for line in lines:
+        head = _QUESTION_HEAD.match(line)
+        if head:
+            if found and not placed:
+                out.append(f"> Answer: {text}")
+                placed = True
+            found = found or head.group(1) == qid
+            skipping = False
+        if found and not placed and (_ANSWER_LINE.match(line) or skipping):
+            if not skipping:
+                out.append(f"> Answer: {text}")
+                placed = True
+                skipping = True
+            continue
+        if skipping and not head:
+            continue
+        out.append(line)
+    if not found:
+        raise GateFailure(f"no question {qid} in {q}")
+    if not placed:
+        out.append(f"> Answer: {text}")
+    q.write_text("\n".join(out) + "\n", encoding="utf-8")
+
+
 def unanswered(d: Path) -> List[str]:
     q = d / "questions.md"
     if not q.is_file():
@@ -165,14 +195,25 @@ def gate_approval(d: Path) -> None:
 Runner = Callable[[Sequence[str]], str]
 
 
-def bd_runner(args: Sequence[str]) -> str:
-    exe = os.environ.get("TR_BD", "bd")
-    proc = subprocess.run(
-        [exe, *args], capture_output=True, text=True, encoding="utf-8", timeout=120, check=False
-    )
-    if proc.returncode != 0:
-        raise GateFailure(f"bd {' '.join(args)} failed: {proc.stderr.strip() or proc.stdout.strip()}")
-    return proc.stdout
+def make_bd_runner(beads_dir: Optional[str] = None) -> Runner:
+    """A runner for `bd`, aimed at one beads database without touching os.environ."""
+
+    def run_bd(args: Sequence[str]) -> str:
+        exe = os.environ.get("TR_BD", "bd")
+        env = dict(os.environ)
+        if beads_dir:
+            env["BEADS_DIR"] = beads_dir
+        proc = subprocess.run(
+            [exe, *args], capture_output=True, text=True, encoding="utf-8", timeout=120, check=False, env=env
+        )
+        if proc.returncode != 0:
+            raise GateFailure(f"bd {' '.join(args)} failed: {proc.stderr.strip() or proc.stdout.strip()}")
+        return proc.stdout
+
+    return run_bd
+
+
+bd_runner = make_bd_runner()
 
 
 def _issues(raw: str) -> List[dict]:
@@ -315,6 +356,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("epic", help="print the beads epic id recorded in story.md").add_argument("story")
 
+    s = sub.add_parser("answer", help="record the human's answer to one question")
+    s.add_argument("story")
+    s.add_argument("question")
+    s.add_argument("text")
+
     s = sub.add_parser("approve", help="record human approval of the current grapes.md")
     s.add_argument("story")
     s.add_argument("--by", default=os.environ.get("USER", "human"))
@@ -350,6 +396,8 @@ def run(argv: Optional[Sequence[str]] = None, bd: Runner = bd_runner) -> int:
             print(init_story(stories_root(args.root), args.story, args.title))
         elif args.cmd == "epic":
             print(story_epic(story_dir(stories_root(args.root), args.story)))
+        elif args.cmd == "answer":
+            set_answer(story_dir(stories_root(args.root), args.story), args.question, args.text)
         elif args.cmd == "approve":
             print(approve(story_dir(stories_root(args.root), args.story), args.by))
         elif args.cmd == "gate":
