@@ -2,7 +2,7 @@
 
 help:
 	@echo "Targets:"
-	@echo "  make validate   Run all plugin self-checks (JSON, manifest, hooks, shellcheck)"
+	@echo "  make validate   Run all self-checks (generated .archon drift, unit tests, YAML, shellcheck, archon)"
 	@echo "  make lint       Alias for validate"
 	@echo "  make test       Alias for validate"
 

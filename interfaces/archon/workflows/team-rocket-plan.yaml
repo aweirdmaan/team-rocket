@@ -1,0 +1,90 @@
+# team-rocket-plan: understand the story and produce a plan for human approval.
+# The human gate is structural: this workflow ENDS with planning/questions.md and
+# planning/grapes.md in the work item. The human answers the questions and runs
+# `tr.py approve`. Nothing is built until they do.
+#
+# Two adversarial reviews guard the plan: `challenge` attacks the understanding
+# (WHY, WHAT, discovery, scope) before any design exists, `critique` attacks the
+# design. Each is answered by the author, and a deterministic gate reads the
+# dispositions, never the author's word that they are done.
+name: team-rocket-plan
+description: |
+  Use when: a story needs a cited plan before anything is built.
+  Input: a Jira key, a story id, or a story description.
+  Output: a work item (.team-rocket/projects/<project>/work-items/<id>/) with
+  story.md, wiki/, planning/ (discovery, scope, challenge, design, critique,
+  questions, grapes) and specs/, plus a beads epic. Answer the questions in
+  planning/questions.md, approve, then run team-rocket-implement.
+
+nodes:
+  - id: gather
+    command: team-rocket-gather
+    model: large
+    context: fresh
+
+  - id: discover
+    command: team-rocket-discover
+    depends_on: [gather]
+    model: large
+    context: fresh
+
+  - id: groom
+    command: team-rocket-groom
+    depends_on: [discover]
+    model: large
+    context: fresh
+
+  - id: challenge
+    command: team-rocket-challenge
+    depends_on: [groom]
+    model: large
+    context: fresh
+
+  - id: reconcile
+    command: team-rocket-reconcile
+    depends_on: [challenge]
+    model: large
+    context: fresh
+
+  - id: challenge-gate
+    depends_on: [reconcile]
+    bash: "python3 .archon/team-rocket/tr.py gate review \"$(head -1 \"$ARTIFACTS_DIR/story-id\")\" challenge"
+
+  - id: design
+    command: team-rocket-design
+    depends_on: [challenge-gate]
+    model: large
+    context: fresh
+
+  - id: critique
+    command: team-rocket-critique
+    depends_on: [design]
+    model: large
+    context: fresh
+
+  - id: revise
+    command: team-rocket-revise
+    depends_on: [critique]
+    model: large
+    context: fresh
+
+  - id: critique-gate
+    depends_on: [revise]
+    bash: "python3 .archon/team-rocket/tr.py gate review \"$(head -1 \"$ARTIFACTS_DIR/story-id\")\" critique"
+
+  - id: specs
+    command: team-rocket-specs
+    depends_on: [critique-gate]
+    model: large
+    context: fresh
+
+  - id: grapes
+    command: team-rocket-grapes
+    depends_on: [specs]
+    model: large
+    context: fresh
+
+  # The plan is only handed to the human once every machine check on it passes.
+  - id: plan-gate
+    depends_on: [grapes]
+    bash: "python3 .archon/team-rocket/tr.py gate plan \"$(head -1 \"$ARTIFACTS_DIR/story-id\")\""

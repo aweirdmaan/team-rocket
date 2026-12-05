@@ -1,46 +1,36 @@
-# team-rocket-implement: turn an approved plan into a verified MR/PR.
-# Run this only after answering the plan's open questions on the beads epic.
-# Starting this workflow IS the approval.
+# team-rocket-implement: turn an approved plan into verified PRs.
+# Refuses to start unless the human approved the CURRENT grapes.md and every
+# question is answered. Approval is `tr.py approve <story-id>`, never a prompt.
 name: team-rocket-implement
 description: |
-  Use when: a team-rocket-plan run finished and the human has answered its
-  open questions on the beads epic.
-  Input: the beads epic id.
-  Output: a verified MR/PR and a beads trail of every decision. Refuses to
-  start if any open question is unanswered.
+  Use when: team-rocket-plan finished, the questions are answered, and the human
+  ran `tr.py approve <story-id>`.
+  Input: the story id.
+  Output: verified, stacked PRs and a beads trail of every decision. A story with
+  only blocked work left parks for a human instead of looping.
 
 nodes:
-  - id: confirm-plan
-    command: team-rocket-confirm-plan
-    depends_on: []
-    model: large
-    context: fresh
-
-  # Deterministic gate: AI nodes cannot fail themselves; this bash node can.
-  # confirm-plan writes PASS or FAIL to gate-verdict; missing file fails closed.
-  - id: gate
-    depends_on: [confirm-plan]
-    bash: "head -1 \"$ARTIFACTS_DIR/gate-verdict\" | grep -qx PASS || { cat \"$ARTIFACTS_DIR/gate-verdict\" >&2; exit 1; }"
-
-  # Human decision check on the FINAL plan. Approvals live on the epic (durable,
-  # survives dropped runs). No in-run pause: this build's pause/resume is unreliable
-  # and an AI node cannot skip a mechanical interactive pause anyway.
-  - id: approval-check
-    command: team-rocket-approval-check
-    depends_on: [gate]
+  - id: approval
+    command: team-rocket-approval
     model: medium
     context: fresh
 
   - id: approval-gate
-    depends_on: [approval-check]
+    depends_on: [approval]
     bash: "head -1 \"$ARTIFACTS_DIR/approve-verdict\" | grep -qx PASS || { cat \"$ARTIFACTS_DIR/approve-verdict\" >&2; exit 1; }"
 
-  - id: implement
+  - id: handover
+    command: team-rocket-handover
     depends_on: [approval-gate]
+    model: large
+    context: fresh
+
+  - id: implement
+    depends_on: [handover]
     model: medium
     loop:
       prompt: |
-        Follow .archon/commands/team-rocket-implement.md for one task.
+        Follow .archon/commands/team-rocket-implement.md for one grape.
         When the story has no open tasks left, end your reply with exactly:
         <promise>ALL_TASKS_COMPLETE</promise>
         Otherwise NEVER write that token anywhere, even negated - the
@@ -49,9 +39,14 @@ nodes:
       max_iterations: 25
       fresh_context: true
 
+  # A parked story (only blocked work left) must not be verified or shipped.
+  - id: park-gate
+    depends_on: [implement]
+    bash: "[ ! -f \"$ARTIFACTS_DIR/parked\" ] || { echo 'story parked: blocked work needs a human' >&2; cat \"$ARTIFACTS_DIR/parked\" >&2; exit 1; }"
+
   - id: verify
     command: team-rocket-verify
-    depends_on: [implement]
+    depends_on: [park-gate]
     model: large
     context: fresh
 
@@ -67,7 +62,6 @@ nodes:
     model: large
     context: fresh
 
-  # Same pattern before the PR: a broken change must not ship because prose said stop.
   - id: ship-gate
     depends_on: [confirm]
     bash: "head -1 \"$ARTIFACTS_DIR/confirm-verdict\" | grep -qx PASS || { cat \"$ARTIFACTS_DIR/confirm-verdict\" >&2; exit 1; }"
@@ -78,8 +72,14 @@ nodes:
     model: medium
     context: fresh
 
+  - id: report
+    command: team-rocket-report
+    depends_on: [pr]
+    model: medium
+    context: fresh
+
   - id: retro
     command: team-rocket-retro
-    depends_on: [pr]
+    depends_on: [report]
     model: medium
     context: fresh

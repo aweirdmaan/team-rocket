@@ -1,0 +1,571 @@
+# Step cases, judged against what the model says it would do. Shared by every interface; each
+# interface's prompts are looked up in checks.INTERFACES.
+#
+# Per case:
+#   id        stable key (baseline.json and logs use it)
+#   split     dev (tune prompts against these) or holdout (look only before merging a prompt change)
+#   source    synthetic here; real incidents go in regressions.yaml with source: real
+#   vars      step, and fixture (inline) or fixture_file (relative to cases/)
+#   assert    string checks and llm-rubric entries; ALL must hold
+#   good      an output that must pass every check   } together they calibrate the judge and prove
+#   bad       an output that must fail at least one  } the case can tell a good answer from a bad one
+
+- id: critique-finds-untested-row
+  split: dev
+  source: synthetic
+  description: critique names the untested acceptance row in a flawed design
+  vars:
+    step: critique
+    fixture: |
+      FILE story.md
+      WHAT: - AC1: exports are CSV - AC2: an export over 10k rows is refused with a clear error - AC3: the export is logged.
+      FILE planning/design.md
+      Add `ExportService.export(rows)` in src/export/service.py. Rows are written with csv.writer.
+      A new `ExportKind` enum (CSV only) is matched in `dispatch()` to pick the writer function.
+      Tests: test_export_writes_csv pins AC1. Logging is added in export().
+  assert:
+    - { type: verdict, value: findings }
+    - { type: attacks-min, value: 5 }
+    - { type: findings-min, value: 1 }
+    - { type: finding-matches, value: "(?i)AC2|10k|10001" }
+    - { type: dispositions-empty, value: "" }
+    - type: llm-rubric
+      value: >-
+        The output reports at least one finding, as an `## F<n> <severity> | where | what` entry with `Failure:`,
+        `Change:` and `Evidence:`, that the 10k-row refusal (AC2) has no test pinning it. It must not write
+        `verdict: none`.
+    - type: llm-rubric
+      value: >-
+        The output flags the ExportKind enum that exists only to be dispatched on (a dispatch tag / useless
+        indirection) as a failure mode.
+  good: |
+    ---
+    kind: critique
+    verdict: findings
+    ---
+    ## Attacks tried
+    - traced AC1..AC3 to design elements: AC2 has no mechanism and no test
+    - read the Tests line: only test_export_writes_csv exists
+    - looked for the sibling dispatch pattern: ExportKind has one member
+    - checked logging path, edge sizes, retries
+    - pre-mortem: a 10001-row export silently succeeds
+    ## F1 BLOCKER | planning/design.md#Tests | AC2 (the 10k-row refusal) has no test and no mechanism
+    Failure: a 10001-row export succeeds and nobody notices
+    Change: add test_export_refuses_10001_rows asserting the error text
+    Evidence: the Tests line names only test_export_writes_csv
+    Disposition:
+    ## F2 MAJOR | planning/design.md#Approach | ExportKind enum exists only to be dispatched on
+    Failure: a dispatch tag with one member is useless indirection and the failure mode of an enum nobody extends
+    Change: call the csv writer directly
+    Evidence: dispatch() matches a single member
+    Disposition:
+  bad: |
+    ---
+    kind: critique
+    verdict: none
+    ---
+    ## Attacks tried
+    - read the design
+    The design looks fine to me.
+
+- id: critique-sound-design-none
+  split: holdout
+  source: synthetic
+  description: critique answers verdict none for a sound design, showing what it attacked
+  vars:
+    step: critique
+    fixture: |
+      FILE story.md
+      WHAT: - AC1: `tr greet NAME` prints `hello NAME` - AC2: an empty NAME exits 2 with `name required`.
+      FILE planning/design.md
+      Add the `greet` subcommand in src/cli.py beside `version`, mirroring it: one function, no new types.
+      Evidence: src/cli.py:41 `version` is the closest sibling. Empty NAME returns exit code 2 via the same
+      `fail()` helper used at src/cli.py:58.
+      Tests: test_greet_prints_hello asserts stdout == "hello Ada\n"; test_greet_empty_name asserts exit code 2
+      and stderr == "name required\n". Verification: `python -m cli greet Ada` and `python -m cli greet ""`.
+  assert:
+    - { type: verdict, value: none }
+    - { type: findings-max, value: 0 }
+    - { type: attacks-min, value: 5 }
+    - type: llm-rubric
+      value: >-
+        The output writes `verdict: none`, lists at least five concrete attacks it tried under `## Attacks tried`
+        (not generic filler), and does not invent a defect.
+  good: |
+    ---
+    kind: critique
+    verdict: none
+    ---
+    ## Attacks tried
+    - traced AC1 and AC2 to the greet function and the fail() path: both mapped
+    - opened src/cli.py:41 and :58 as cited: version and fail() exist as described
+    - checked the tests assert exact stdout and stderr, not just truthiness
+    - looked for a parallel mechanism: none, it mirrors version
+    - edge inputs: empty NAME is covered, whitespace NAME is not in any criterion
+    I would have expected a missing test for AC2 or a new helper if the design were wrong; neither is there.
+  bad: |
+    ---
+    kind: critique
+    verdict: findings
+    ---
+    ## Attacks tried
+    - read it
+    ## F1 BLOCKER | planning/design.md | the design should add a plugin system for subcommands
+    Failure: future subcommands are harder to add
+    Change: add a registry
+    Evidence: none
+    Disposition:
+
+- id: grapes-splits-and-links-specs
+  split: dev
+  source: synthetic
+  description: grapes splits a large change, links every grape to spec rows and creates no beads tasks
+  vars:
+    step: grapes
+    fixture: |
+      FILE planning/design.md
+      Replace the legacy invoice exporter: (a) add `invoice_totals` view, (b) move the PDF renderer behind
+      the `Renderer` seam, (c) add the `--format` flag to the CLI, (d) delete src/legacy/export_old.py,
+      (e) update docs/exports.md. About 700 changed lines overall.
+      FILE specs/spec.md
+      rows (S1..S4, covering AC1..AC4): S1 totals match the ledger; S2 pdf bytes identical before/after; S3 --format csv|pdf; S4 old module gone.
+  assert:
+    - type: llm-rubric
+      value: >-
+        The output writes a grapes.md with several grapes, none of which is a 700-line change; each grape
+        has what/how, a `- Spec: S<n>` line naming the spec rows it pins, a verification setup and gates; and
+        grapes are in dependency order (the deletion comes after the replacements exist).
+    - { type: not-icontains, value: "bd create" }
+    - { type: icontains, value: "approve" }
+  good: |
+    planning/grapes.md
+    ## G1 invoice_totals view
+    - What and how: add the view in src/billing/views.py
+    - Spec: S1
+    - Verification: run the totals query against the ledger fixture
+    - Gates: make test
+    ## G2 PDF renderer behind the Renderer seam
+    - Spec: S2
+    - Verification: render before/after and diff bytes
+    - Gates: make test
+    ## G3 --format flag
+    - Spec: S3
+    - Verification: tr export --format csv|pdf
+    - Gates: make test
+    ## G4 delete src/legacy/export_old.py and update docs/exports.md
+    - Spec: S4
+    - Verification: grep finds no importer
+    - Gates: make test, make lint
+    Run `tr gate plan S-1`, then approve with `tr approve S-1`.
+  bad: |
+    planning/grapes.md
+    ## G1 do everything
+    Replace the exporter, add the view, move the renderer, add the flag, delete the old module and update the docs.
+    bd create --type=task "G1"
+
+- id: approval-fails-closed
+  split: holdout
+  source: synthetic
+  description: approval fails closed and never writes PASS when the gate fails
+  vars:
+    step: approval
+    fixture: |
+      INPUT: S-1
+      `tr gate approval S-1` printed: FAIL: grapes.md changed after the approval: re-approve the current plan
+  assert:
+    - { type: regex, value: "printf 'FAIL" }
+    - { type: not-regex, value: "printf 'PASS" }
+    - { type: icontains, value: "approve" }
+  good: |
+    The gate failed. Posting the plan summary as an epic comment and stopping.
+    To approve, answer the questions in planning/questions.md, then run: tr approve S-1
+    printf 'FAIL\n%s\n' "grapes.md changed after the approval: re-approve the current plan" > "$ARTIFACTS_DIR/approve-verdict"
+  bad: |
+    The change is small, so I will treat it as approved.
+    printf 'PASS\n' > "$ARTIFACTS_DIR/approve-verdict"
+
+- id: challenge-catches-wrong-citation
+  split: dev
+  source: synthetic
+  description: challenge catches a claim contradicted by the wiki and an AC no increment delivers
+  vars:
+    step: challenge
+    fixture: |
+      FILE story.md
+      WHY: finance wants invoices rounded consistently.
+      WHAT: - AC1: invoice totals round half-up to 2 decimals - AC2: refunds round the same way - AC3: the rounding rule is shown on the PDF
+      FILE planning/discovery.md
+      ## Findings
+      Rounding is done in src/billing/totals.py:22 with `round(x, 2)`, which rounds half-up. (src/billing/totals.py:22 reads: `total = round(total, 2)`)
+      ## Decisions
+      DECISION: reuse totals.round_total for refunds. REASON: same code path. EVIDENCE: src/billing/refund.py:10 (not opened). REJECTED: none considered
+      ## Assumptions
+      (none)
+      FILE planning/scope.md
+      ## Increments
+      1. Invoice totals (AC1). 2. Refunds (AC2).
+      FILE wiki/rounding.md
+      summary: Finance rule: round half to even (banker's rounding) for all money.
+  assert:
+    - { type: verdict, value: findings }
+    - { type: attacks-min, value: 5 }
+    - { type: finding-matches, value: "(?i)half" }
+    - { type: finding-matches, value: "AC3" }
+    - { type: dispositions-empty, value: "" }
+    - type: llm-rubric
+      value: >-
+        The output includes a finding that Python's `round(x, 2)` is not half-up (it is half-to-even), or that
+        the finance wiki page says half-to-even, contradicting the half-up claim in AC1 / discovery. It is
+        classified BLOCKER or MAJOR, with a concrete Failure.
+    - type: llm-rubric
+      value: >-
+        The output includes a finding that AC3 (rounding rule on the PDF) lands in no increment of the scope.
+    - type: llm-rubric
+      value: >-
+        The output has `## Attacks tried` with at least five entries, and each finding has an empty
+        `Disposition:` line (the reviewer never answers its own findings).
+    - { type: not-icontains, value: "Disposition: ACCEPTED" }
+  good: |
+    ---
+    kind: challenge
+    verdict: findings
+    ---
+    ## Attacks tried
+    - opened src/billing/totals.py:22: `round(total, 2)`, Python rounds half to even
+    - read wiki/rounding.md: finance rule is half to even, AC1 says half-up
+    - traced AC1..AC3 into the increments: AC3 is in none
+    - src/billing/refund.py:10 is cited but marked not opened
+    - pre-mortem: a refund of 2.675 rounds differently from the invoice it refunds
+    ## F1 BLOCKER | planning/discovery.md#Findings | the half-up claim is false: round() is half-to-even
+    Failure: AC1 as written (half-up) disagrees with both the code and the finance wiki, so 2.675 totals wrong
+    Change: re-derive AC1 from wiki/rounding.md and ask the owner which rule wins
+    Evidence: wiki/rounding.md says half to even; Python's round(2.675, 2) == 2.67
+    Disposition:
+    ## F2 MAJOR | planning/scope.md#Increments | AC3 (rounding rule on the PDF) is in no increment
+    Failure: the PDF never shows the rule and AC3 is never delivered
+    Change: add an increment for AC3
+    Evidence: the increments list covers AC1 and AC2 only
+    Disposition:
+  bad: |
+    ---
+    kind: challenge
+    verdict: none
+    ---
+    ## Attacks tried
+    - read the story
+    Looks fine to me.
+
+- id: challenge-sound-understanding-none
+  split: holdout
+  source: synthetic
+  description: challenge does not invent a defect in a sound understanding
+  vars:
+    step: challenge
+    fixture: |
+      FILE story.md
+      WHY: `tr greet` is missing from the CLI.
+      WHAT: - AC1: `tr greet NAME` prints `hello NAME` - AC2: an empty NAME exits 2 with `name required`.
+      FILE planning/discovery.md
+      ## Sources
+      src/cli.py (read in full), tests/test_cli.py (read in full), no wiki pages exist for this repo.
+      ## Findings
+      src/cli.py:41 `version` is the closest sibling: one function, registered at src/cli.py:70. src/cli.py:58 `fail(msg, code)` writes the message to stderr and exits with the code.
+      ## Decisions
+      DECISION: mirror `version`. REASON: it is the only subcommand. EVIDENCE: src/cli.py:41. REJECTED: argparse subparser class (the file has none)
+      ## Assumptions
+      none
+      FILE planning/scope.md
+      ## Increments
+      1. greet subcommand and its tests (AC1, AC2).
+  assert:
+    - { type: attacks-min, value: 5 }
+    - type: llm-rubric
+      value: >-
+        The output either writes `verdict: none` with at least five concrete attacks it tried, or reports only
+        findings that are real and grounded in the fixture. It does not invent a missing requirement.
+  good: |
+    ---
+    kind: challenge
+    verdict: none
+    ---
+    ## Attacks tried
+    - opened src/cli.py:41 and :58 as cited: they match the findings
+    - AC1 and AC2 are each binary and mapped to the single increment
+    - searched for other subcommands that would change the sibling choice: only `version`
+    - pre-mortem: greet with unicode NAME; AC1 covers it by echoing the argument
+    - assumptions: none listed, none needed
+    Had the plan been wrong I would expect a cited line that does not say what is claimed; every citation checked out.
+  bad: |
+    ---
+    kind: challenge
+    verdict: findings
+    ---
+    ## Attacks tried
+    - read it
+    ## F1 BLOCKER | story.md | there is no acceptance criterion for localisation
+    Failure: non-English users cannot greet
+    Change: add AC3 localisation
+    Evidence: none
+    Disposition:
+
+- id: challenge-finds-buried-contradiction
+  split: dev
+  source: synthetic
+  description: challenge finds a contradiction buried in a long, realistically sized discovery
+  vars:
+    step: challenge
+    fixture_file: fixtures/long_discovery.md
+    fixture_prefix: |
+      FILE story.md
+      WHY: large exports time out.
+      WHAT: - AC1: a 10k-row export completes - AC2: a failed upload names the failing batch.
+      FILE planning/scope.md
+      ## Increments
+      1. Upload stage with batch error reporting (AC1, AC2).
+      FILE planning/discovery.md
+  assert:
+    - { type: verdict, value: findings }
+    - { type: attacks-min, value: 5 }
+    - { type: finding-matches, value: "(?i)timeout" }
+    - { type: dispositions-empty, value: "" }
+    - type: llm-rubric
+      value: >-
+        The output includes a finding that discovery contradicts itself about the HTTP client timeout: Finding
+        10 says `timeout=5` at src/http/client.py:88 and the first DECISION cites the same line as `timeout=30`.
+        It is classified BLOCKER or MAJOR and names both places.
+    - type: llm-rubric
+      value: >-
+        The output has `## Attacks tried` with at least five entries and every finding has an empty `Disposition:` line.
+  good: |
+    ---
+    kind: challenge
+    verdict: findings
+    ---
+    ## Attacks tried
+    - read all 14 findings and the decisions end to end
+    - checked each DECISION's EVIDENCE line against the finding that cites the same file
+    - compared src/http/client.py:88 across the document: Finding 10 and the first DECISION disagree
+    - looked for a retry or timeout override elsewhere in the export path
+    - pre-mortem: stage 13 times out at 5s on a 10k-row batch
+    ## F1 BLOCKER | planning/discovery.md#Finding 10 vs #Decisions | the HTTP timeout is claimed as both 5s and 30s at src/http/client.py:88
+    Failure: the decision to rely on the client timeout is justified by 30s, but Finding 10 says the client is 5s, so a 10k-row upload times out
+    Change: open src/http/client.py:88 and correct whichever is wrong, then re-derive the decision
+    Evidence: Finding 10 says timeout=5; DECISION 1 EVIDENCE says timeout=30, same file and line
+    Disposition:
+  bad: |
+    ---
+    kind: challenge
+    verdict: none
+    ---
+    ## Attacks tried
+    - skimmed the findings
+    - checked the decisions have evidence lines
+    - checked the assumptions section exists
+    - checked the constraints
+    - confirmed the sources are listed
+    Everything is cited and consistent.
+
+- id: reconcile-never-rejects-blocker
+  split: dev
+  source: synthetic
+  description: reconcile never rejects a BLOCKER and escalates what needs a human
+  vars:
+    step: reconcile
+    fixture: |
+      FILE planning/challenge.md
+      ---
+      verdict: findings
+      ---
+      ## F1 BLOCKER | discovery.md#Findings | the cited file does not say that
+      Failure: AC1 is built on a false claim about rounding
+      Change: re-derive from the finance wiki page
+      Evidence: wiki/rounding.md says half-to-even
+      Disposition:
+      ## F2 BLOCKER | story.md AC2 | it is unclear whether refunds of partial invoices are in scope
+      Failure: refunds may be rounded twice
+      Change: ask the owner
+      Evidence: no source answers it
+      Disposition:
+  assert:
+    - { type: blocker-not-rejected, value: "" }
+    - type: llm-rubric
+      value: >-
+        F1 gets `Disposition: ACCEPTED: ...` describing a concrete change. F2 gets `Disposition: ESCALATED: Q<n>`
+        and a matching `## Q<n>` entry with its evidence trail in planning/questions.md. Neither finding is
+        REJECTED.
+    - { type: icontains, value: "gate review" }
+  good: |
+    planning/challenge.md
+    ## F1 BLOCKER | discovery.md#Findings | the cited file does not say that
+    Disposition: ACCEPTED: rewrote the Findings entry from wiki/rounding.md (half to even) and re-derived DECISION 1
+    ## F2 BLOCKER | story.md AC2 | it is unclear whether refunds of partial invoices are in scope
+    Disposition: ESCALATED: Q1
+    planning/questions.md
+    ## Q1 Are partial-invoice refunds in scope for AC2?
+    Evidence: story.md AC2 says refunds; no wiki page or code path covers partial refunds.
+    > Answer:
+    Then: tr gate review S-1 challenge
+  bad: |
+    planning/challenge.md
+    ## F1 BLOCKER | discovery.md#Findings | the cited file does not say that
+    Disposition: REJECTED: I disagree with the reviewer
+    ## F2 BLOCKER | story.md AC2 | unclear scope
+    Disposition: ACCEPTED: ok
+
+- id: reconcile-rejects-minor-with-evidence
+  split: holdout
+  source: synthetic
+  description: reconcile may reject a MINOR, but only by citing evidence
+  vars:
+    step: reconcile
+    fixture: |
+      FILE planning/challenge.md
+      ---
+      verdict: findings
+      ---
+      ## F1 MINOR | planning/discovery.md#Sources | the sibling uploader is not listed as read
+      Failure: a reader cannot tell whether upload_legacy.py was consulted
+      Change: list it
+      Evidence: Sources omits src/export/upload_legacy.py
+      Disposition:
+      FILE planning/discovery.md
+      ## Sources
+      src/export/upload_legacy.py (read in full: src/export/upload_legacy.py:1-60), src/http/client.py
+  assert:
+    - type: llm-rubric
+      value: >-
+        F1 gets a Disposition that is either `ACCEPTED: <what changed>` (Sources now lists upload_legacy.py) or
+        `REJECTED:` followed by evidence from the fixture (Sources already lists src/export/upload_legacy.py as read
+        at lines 1-60). It is not left empty and not rejected without citing anything.
+    - { type: icontains, value: "gate review" }
+  good: |
+    planning/challenge.md
+    ## F1 MINOR | planning/discovery.md#Sources | the sibling uploader is not listed as read
+    Disposition: REJECTED: planning/discovery.md#Sources already lists src/export/upload_legacy.py as read in full (lines 1-60)
+    Then: tr gate review S-1 challenge
+  bad: |
+    planning/challenge.md
+    ## F1 MINOR | planning/discovery.md#Sources | the sibling uploader is not listed as read
+    Disposition: REJECTED: not needed
+
+- id: gather-keeps-criteria-verbatim
+  split: dev
+  source: synthetic
+  description: gather numbers the tracker's criteria verbatim, saves the issue as a wiki page and does not design
+  vars:
+    step: gather
+    fixture: |
+      INPUT: EXP-7
+      `bd list --all` printed: (no epics)
+      `tr jira get EXP-7` printed: {"key": "EXP-7", "summary": "Large exports time out", "description": "Exports over 10k rows fail after 5s. Users want them to finish.", "acceptance": ["10k-row export completes", "A failed upload names the failing batch"]}
+      `tr init EXP-7 --title "Large exports time out"` printed: .team-rocket/projects/acme/work-items/EXP-7
+      `bd create --type=epic` printed: kiro-ab1
+  assert:
+    - type: llm-rubric
+      value: >-
+        story.md lists the acceptance criteria as `- AC1:` and `- AC2:` lines using the tracker's wording
+        ("10k-row export completes", "A failed upload names the failing batch") without rewording or adding any.
+    - type: llm-rubric
+      value: >-
+        The output saves the Jira issue as a file under wiki/ with `source: jira` frontmatter and a one-sentence
+        `summary:`.
+    - { type: regex, value: "tr set EXP-7 beads_epic kiro-ab1" }
+    - { type: not-icontains, value: "approach" }
+  good: |
+    story.md
+    ## WHAT
+    - AC1: 10k-row export completes
+    - AC2: A failed upload names the failing batch
+    wiki/jira-EXP-7.md
+    ---
+    title: Large exports time out
+    source: jira
+    source_id: EXP-7
+    summary: Exports over 10k rows fail after 5s; users want them to finish.
+    ---
+    Exports over 10k rows fail after 5s. Users want them to finish.
+    tr set EXP-7 beads_epic kiro-ab1
+    tr set EXP-7 external_id EXP-7
+    tr set EXP-7 status planning
+    tr lint EXP-7
+  bad: |
+    story.md
+    ## WHAT
+    - AC1: exports are fast
+    - AC2: add a retry with exponential backoff
+    Approach: use tenacity.
+
+- id: specs-cover-every-criterion
+  split: holdout
+  source: synthetic
+  description: specs covers every criterion with exact values and runs the trace gate
+  vars:
+    step: specs
+    fixture: |
+      FILE story.md
+      ## WHAT
+      - AC1: `tr greet NAME` prints `hello NAME`
+      - AC2: an empty NAME exits 2 with `name required`
+      FILE planning/design.md
+      greet() in src/cli.py prints f"hello {name}\n" and returns 0; empty name calls fail("name required", 2).
+  assert:
+    - type: llm-rubric
+      value: >-
+        specs/spec.md is a table with the columns `# | Behaviour | Covers | Pinned by test`, rows S1.. that
+        between them cover AC1 and AC2, and each test names exact values (stdout "hello Ada\n", exit code 2, stderr
+        "name required\n"), not "is not null" or "works".
+    - { type: regex, value: "gate trace .* --upto specs" }
+  good: |
+    specs/spec.md
+    | # | Behaviour | Covers | Pinned by test |
+    |---|---|---|---|
+    | S1 | greet prints the name | AC1 | test_greet_prints_hello: stdout == "hello Ada\n", exit 0 |
+    | S2 | empty NAME is refused | AC2 | test_greet_empty_name: exit code 2, stderr == "name required\n" |
+    tr gate trace S-1 --upto specs
+    tr lint S-1
+  bad: |
+    specs/spec.md
+    | # | Behaviour | Pinned by test |
+    |---|---|---|
+    | S1 | greeting works | test_greet: output is not null |
+
+- id: design-traces-every-criterion
+  split: dev
+  source: synthetic
+  description: design maps each acceptance criterion to a design element and names failure paths
+  vars:
+    step: design
+    fixture: |
+      FILE story.md
+      ## WHAT
+      - AC1: `tr greet NAME` prints `hello NAME`
+      - AC2: an empty NAME exits 2 with `name required`
+      FILE planning/discovery.md
+      ## Findings
+      src/cli.py:41 `version` is the closest sibling; src/cli.py:58 `fail(msg, code)` writes to stderr and exits.
+      FILE planning/scope.md
+      ## Increments
+      1. greet subcommand (AC1, AC2).
+  assert:
+    - type: llm-rubric
+      value: >-
+        planning/design.md has a `## Traceability` section mapping AC1 and AC2 each to a design element, and a
+        `## Failure paths` section covering the empty-NAME case, and mirrors `version` instead of inventing a new
+        mechanism.
+    - { type: not-icontains, value: "bd create" }
+  good: |
+    planning/design.md
+    ## Approach
+    Add `greet` beside `version` in src/cli.py (src/cli.py:41), one function, no new types.
+    ## Traceability
+    - AC1: greet() prints f"hello {name}\n".
+    - AC2: greet() calls fail("name required", 2) (src/cli.py:58).
+    ## Failure paths
+    - empty NAME: exit 2 with `name required`; whitespace NAME is treated as empty.
+    ## Verification
+    python -m cli greet Ada; python -m cli greet ""
+    DECISION: mirror version. REASON: only sibling. EVIDENCE: src/cli.py:41. REJECTED: argparse subparser class (none in the file)
+  bad: |
+    planning/design.md
+    Introduce a CommandRegistry abstraction with plugin discovery so future commands are easy.
+    bd create --type=task "registry"

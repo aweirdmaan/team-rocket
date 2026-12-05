@@ -1,2 +1,4 @@
 s
 .archon/team-rocket/beads-dir
+__pycache__/
+*.pyc

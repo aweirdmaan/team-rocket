@@ -1,0 +1,16 @@
+# team-rocket-dev-done: check nothing is owed before the story is called done.
+name: team-rocket-dev-done
+description: |
+  Use when: a story's PRs are merged or ready and you want to declare dev done.
+  Input: the story id.
+  Output: PASS only when no question, grape or review subtask is still owed.
+
+nodes:
+  - id: dev-done
+    command: team-rocket-dev-done
+    model: small
+    context: fresh
+
+  - id: dev-done-gate
+    depends_on: [dev-done]
+    bash: "head -1 \"$ARTIFACTS_DIR/dev-done-verdict\" | grep -qx PASS || { cat \"$ARTIFACTS_DIR/dev-done-verdict\" >&2; exit 1; }"

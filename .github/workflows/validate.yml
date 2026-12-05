@@ -19,3 +19,18 @@ jobs:
         run: pip install pyyaml
       - name: Validate
         run: make validate
+
+  evals-inspect-smoke:
+    # The model-free half of the Inspect evals, on every PR: the cases load and tell good from bad,
+    # and the tasks (steps, calibration, agents) and report.py run end to end against the mock model.
+    # Judged runs need a provider key and a model you choose: see evals-judged.yml.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Inspect
+        run: pip install -r evals/requirements.txt
+      - name: Case, task and report tests
+        run: python -m unittest discover -s tests -p "test_eval_checks.py" && python -m unittest discover -s tests -p "test_inspect_tasks.py"
