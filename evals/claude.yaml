@@ -1,0 +1,18 @@
+description: team-rocket step evals against the Claude Code plugin's own skills and subagent prompts (needs ANTHROPIC_API_KEY, TR_EVAL_MODEL)
+prompts:
+  - id: file://prompts/step.py:build
+    label: claude
+    config:
+      commands_dir: ../../interfaces/claude/skills
+      prefix: team-rocket-
+      layout: skill
+      agents_dir: ../../interfaces/claude/agents
+      agent_ext: .md
+      pipeline: ../../core/pipeline.json
+providers:
+  - id: file://providers/claude.py
+defaultTest:
+  options:
+    provider: file://providers/claude.py
+tests:
+  - file://cases/steps.yaml

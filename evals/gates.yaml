@@ -11,6 +11,10 @@ providers:
     config:
       tr_py: ../../.archon/team-rocket/tr.py
   - id: file://providers/tr_gate.py
+    label: claude
+    config:
+      tr_py: ../../interfaces/claude/bin/tr.py
+  - id: file://providers/tr_gate.py
     label: kirocrew
     config:
       tr_py: ../../interfaces/kirocrew/backend/tr.py

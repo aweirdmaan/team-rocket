@@ -36,6 +36,26 @@ HOSTS: Dict[str, Dict[str, str]] = {
     },
     # KiroCrew: the app's agents carry the `tr` / BEADS_DIR / <runs> definitions in
     # their own prompt (it is the only place the host fills {APP_ROOT} and {APP_DATA}).
+    # Claude Code: a plugin. Skills run in subagents; tr ships in the plugin's bin/.
+    "claude": {
+        "INPUT": "the task you were given",
+        "ARTIFACTS": ".team-rocket/runs/<story-id>",
+        "TR": 'python3 "${CLAUDE_PLUGIN_ROOT}/bin/tr.py"',
+        "RULES": "${CLAUDE_PLUGIN_ROOT}/rules",
+        "BEADS_ENV": "Use the project's own beads database: run `bd` from the repository root.",
+        "LOOP_DONE": "ALL_TASKS_COMPLETE",
+        "MEMORY": (
+            "Claude Code auto memory: one memory file per lasting insight (type `project` or `feedback`, with "
+            "`**Why:**` and `**How to apply:**` lines), and its one-line pointer in `MEMORY.md`"
+        ),
+        "PROPOSAL": (
+            "label a beads issue `proposal` (title: the change; body: the quoted evidence). "
+            "`/team-rocket:proposals` shows it to the human; an approved one is saved to auto memory."
+        ),
+        "KNOWLEDGE": "Search with the native tools first (Grep, Glob, and the project's CLAUDE.md and docs); build no index.",
+        "STORY_ID_RULE": "Story id: given in your task (`story=<id>`).",
+        "STORY_ID_OUT": "End your reply with the line `STORY_ID=<id>` (the orchestrator reads it).",
+    },
     "kirocrew": {
         "INPUT": "the task you were given",
         "ARTIFACTS": "<runs>/<story-id>",
