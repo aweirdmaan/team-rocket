@@ -7,7 +7,7 @@ Agents propose; this script decides. Every gate is a pure check that exits 0
 a gate.
 
 Storage (decision D1):
-  story dir   <stories-root>/<story-id>/   planning docs, human-readable md
+  work item   <projects-root>/<project>/work-items/<KEY>/   story.md, wiki/, planning/, specs/
   beads       work state: grapes, review subtasks, blocked state (via `bd`)
   Jira        mirrored back onto the original story (one adapter below)
 
@@ -29,42 +29,353 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
-DEFAULT_ROOT = ".team-rocket/stories"
+DEFAULT_ROOT = ".team-rocket/projects"
 _HERE = Path(__file__).resolve().parent
 # Beside the script when installed (.archon/team-rocket/), one level up in core/.
 TEMPLATE_DIR = _HERE / "templates" if (_HERE / "templates").is_dir() else _HERE.parent / "templates"
-STORY_FILES = ("story.md", "questions.md", "grapes.md")
 OPEN_STATUSES = ("open", "in_progress")
+
+
+# --------------------------------------------------------------------------- layout
+#
+#   <projects-root>/
+#     <project>/
+#       repos/<repo>/            clones the work is done in
+#       work-items/<KEY>/        one work item (a Jira key or a slug)
+#         story.md               WHY and WHAT; frontmatter below
+#         wiki/                  localised knowledge (Confluence, Jira, docs), one page per file
+#         planning/              agent discussion and the human's input: discovery, scope,
+#                                challenge, design, critique, questions, grapes, approval
+#         specs/                 the generated behaviours and test cases
+#
+# Every markdown file the harness is meant to find starts with frontmatter (SCHEMAS).
+
+
+PROJECT_DIRS = ("repos", "work-items")
+ITEM_DIRS = ("wiki", "planning", "specs")
+STORY_STATUSES = ("draft", "planning", "approved", "building", "done")
+DOC_STATUSES = ("draft", "final")
+WIKI_SOURCES = ("confluence", "jira", "github", "file", "web", "other")
+REVIEWS = ("challenge", "critique")
+# kind of each planning file, by name; any other planning/*.md must still declare a known kind.
+PLANNING_KINDS = ("discovery", "scope", "challenge", "design", "critique", "questions", "grapes", "note")
+SCHEMAS: Dict[str, dict] = {
+    "story": {"required": ("id", "title", "project", "status"), "enums": {"status": STORY_STATUSES}},
+    "wiki": {"required": ("title", "source", "summary"), "enums": {"source": WIKI_SOURCES}},
+    "planning": {
+        "required": ("kind", "story", "status"),
+        "enums": {"kind": PLANNING_KINDS, "status": DOC_STATUSES},
+    },
+    "spec": {"required": ("kind", "story", "status"), "enums": {"kind": ("spec",), "status": DOC_STATUSES}},
+}
+REVIEW_VERDICTS = ("findings", "none")
+_ID = re.compile(r"[A-Za-z0-9._-]+")
+STORY_FILE = "story.md"
+SETTABLE = ("beads_epic", "external_id", "status", "repos")
 
 
 class GateFailure(Exception):
     """A gate refused. The message is the whole explanation shown to the human."""
 
 
-# --------------------------------------------------------------------------- story files
+def projects_root(arg: Optional[str]) -> Path:
+    return Path(arg or os.environ.get("TR_PROJECTS") or DEFAULT_ROOT)
 
 
-def stories_root(arg: Optional[str]) -> Path:
-    return Path(arg or os.environ.get("TR_STORIES") or DEFAULT_ROOT)
+def _check_id(kind: str, value: str) -> str:
+    if not _ID.fullmatch(value) or value in (".", ".."):
+        raise GateFailure(f"invalid {kind} id: {value!r}")
+    return value
 
 
-def story_dir(root: Path, story: str) -> Path:
-    if not re.fullmatch(r"[A-Za-z0-9._-]+", story):
-        raise GateFailure(f"invalid story id: {story!r}")
-    return root / story
+def list_projects(root: Path) -> List[str]:
+    return sorted(p.name for p in root.iterdir() if (p / "work-items").is_dir()) if root.is_dir() else []
 
 
-def init_story(root: Path, story: str, title: str = "") -> Path:
-    """Scaffold a story directory from the templates. Never overwrites."""
-    d = story_dir(root, story)
-    d.mkdir(parents=True, exist_ok=True)
-    for name in STORY_FILES:
-        target = d / name
-        if target.exists():
-            continue
-        text = (TEMPLATE_DIR / name).read_text(encoding="utf-8")
-        target.write_text(text.replace("{{STORY}}", story).replace("{{TITLE}}", title), encoding="utf-8")
+def resolve_project(root: Path, project: Optional[str] = None) -> str:
+    """The named project, else $TR_PROJECT, else the only project under root."""
+    name = project or os.environ.get("TR_PROJECT")
+    if name:
+        return _check_id("project", name)
+    found = list_projects(root)
+    if len(found) == 1:
+        return found[0]
+    if not found:
+        raise GateFailure(f"no project under {root}: pass --project <name> (or set TR_PROJECT) to create one")
+    raise GateFailure(f"several projects under {root} ({', '.join(found)}): pass --project or set TR_PROJECT")
+
+
+def story_dir(root: Path, story: str, project: Optional[str] = None) -> Path:
+    """An existing work item. `story` is `KEY` or `PROJECT/KEY`; a bare KEY is searched for."""
+    if "/" in story:
+        project, story = story.split("/", 1)
+    _check_id("story", story)
+    if project or os.environ.get("TR_PROJECT"):
+        proj = _check_id("project", project or os.environ["TR_PROJECT"])
+        return root / proj / "work-items" / story
+    hits = [root / p / "work-items" / story for p in list_projects(root) if (root / p / "work-items" / story).is_dir()]
+    if len(hits) > 1:
+        raise GateFailure(f"{story} exists in several projects; pass --project or use PROJECT/{story}")
+    if not hits:
+        raise GateFailure(f"no work item {story!r} under {root}; run init first")
+    return hits[0]
+
+
+def today() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+
+def _fill(text: str, **vars: str) -> str:
+    for k, v in vars.items():
+        text = text.replace("{{" + k + "}}", v)
+    return text
+
+
+def init_story(
+    root: Path, story: str, title: str = "", project: Optional[str] = None, repos: Sequence[str] = ()
+) -> Path:
+    """Scaffold a work item from the templates. Never overwrites."""
+    _check_id("story", story)
+    proj = resolve_project(root, project)
+    pdir = root / proj
+    for sub in PROJECT_DIRS:
+        (pdir / sub).mkdir(parents=True, exist_ok=True)
+    d = pdir / "work-items" / story
+    for sub in ITEM_DIRS:
+        (d / sub).mkdir(parents=True, exist_ok=True)
+    fill = dict(STORY=story, TITLE=title or story, PROJECT=proj, DATE=today(), REPOS=", ".join(repos))
+    for rel, template in (
+        (STORY_FILE, "story.md"),
+        ("planning/questions.md", "questions.md"),
+        ("planning/grapes.md", "grapes.md"),
+        ("specs/spec.md", "spec.md"),
+    ):
+        target = d / rel
+        if not target.exists():
+            target.write_text(_fill((TEMPLATE_DIR / template).read_text(encoding="utf-8"), **fill), encoding="utf-8")
     return d
+
+
+def planning_file(d: Path, name: str) -> Path:
+    return d / "planning" / name
+
+
+def path_of(d: Path, which: str) -> Path:
+    """Where a part of a work item lives; `repos` is the project's, shared by its work items."""
+    if which == "repos":
+        return d.parent.parent / "repos"
+    if which in ITEM_DIRS:
+        return d / which
+    if which == "story":
+        return d
+    raise GateFailure(f"unknown part {which!r}; one of story, repos, {', '.join(ITEM_DIRS)}")
+
+
+# --------------------------------------------------------------------------- frontmatter
+
+
+def parse_frontmatter(text: str) -> Tuple[Dict[str, object], str]:
+    """Split `---` frontmatter from the body. A small YAML subset: `key: value`,
+    `key: [a, b]`, and `key:` followed by `- item` lines. Raises GateFailure on anything else."""
+    if text.startswith("﻿"):
+        text = text[1:]
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        raise GateFailure("no frontmatter: the file must start with a `---` line")
+    end = next((i for i in range(1, len(lines)) if lines[i].strip() == "---"), None)
+    if end is None:
+        raise GateFailure("frontmatter is not closed by a second `---` line")
+    meta: Dict[str, object] = {}
+    key: Optional[str] = None
+    for n, line in enumerate(lines[1:end], start=2):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        item = re.match(r"^\s+-\s+(.*)$", line)
+        if item and key is not None and (meta.get(key) == "" or isinstance(meta.get(key), list)):
+            if meta[key] == "":
+                meta[key] = []
+            cast = meta[key]
+            assert isinstance(cast, list)
+            cast.append(_scalar(item.group(1)))
+            continue
+        m = re.match(r"^([A-Za-z_][A-Za-z0-9_-]*):[ \t]*(.*)$", line)
+        if not m:
+            raise GateFailure(f"frontmatter line {n} is not `key: value`: {line.strip()!r}")
+        key, raw = m.group(1), m.group(2).strip()
+        if key in meta:
+            raise GateFailure(f"frontmatter key {key!r} appears twice (line {n})")
+        if raw == "":
+            meta[key] = ""
+        elif raw.startswith("["):
+            if not raw.endswith("]"):
+                raise GateFailure(f"frontmatter line {n}: unclosed list")
+            meta[key] = [_scalar(x) for x in raw[1:-1].split(",") if x.strip()]
+        else:
+            meta[key] = _scalar(raw)
+    return meta, "\n".join(lines[end + 1 :])
+
+
+def _scalar(raw: str) -> str:
+    raw = raw.strip()
+    if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in "\"'":
+        return raw[1:-1]
+    return raw
+
+
+def read_doc(p: Path) -> Tuple[Dict[str, object], str]:
+    try:
+        return parse_frontmatter(p.read_text(encoding="utf-8"))
+    except GateFailure as exc:
+        raise GateFailure(f"{p}: {exc}") from None
+
+
+def _blank(value: object) -> bool:
+    return value in ("", []) or value is None or str(value).strip() == ""
+
+
+def check_schema(meta: Dict[str, object], schema: str) -> List[str]:
+    spec = SCHEMAS[schema]
+    problems = [f"missing `{k}`" for k in spec["required"] if _blank(meta.get(k))]
+    for k, allowed in spec.get("enums", {}).items():
+        v = meta.get(k)
+        if not _blank(v) and v not in allowed:
+            problems.append(f"`{k}: {v}` is not one of {', '.join(allowed)}")
+    return problems
+
+
+def lint_item(d: Path) -> List[str]:
+    """Every frontmatter problem in one work item, as `path: problem` lines."""
+    out: List[str] = []
+
+    def check(p: Path, schema: str, extra: Optional[Callable[[Dict[str, object]], List[str]]] = None) -> None:
+        rel = str(p.relative_to(d))
+        try:
+            meta, _ = read_doc(p)
+        except GateFailure as exc:
+            out.append(f"{rel}: {str(exc).split(': ', 1)[-1]}")
+            return
+        found = check_schema(meta, schema) + (extra(meta) if extra else [])
+        out.extend(f"{rel}: {m}" for m in found)
+
+    story = d / STORY_FILE
+    if not story.is_file():
+        return [f"{STORY_FILE}: missing"]
+
+    def story_extra(meta: Dict[str, object]) -> List[str]:
+        return [] if meta.get("id") in (None, d.name) else [f"`id: {meta.get('id')}` does not match the directory {d.name}"]
+
+    check(story, "story", story_extra)
+    for p in sorted((d / "wiki").glob("**/*.md")):
+        check(p, "wiki")
+    for p in sorted((d / "planning").glob("*.md")):
+        want = p.stem if p.stem in PLANNING_KINDS else None
+
+        def planning_extra(meta: Dict[str, object], want: Optional[str] = want, name: str = p.stem) -> List[str]:
+            bad = [f"`kind: {meta.get('kind')}` does not match the file name"] if want and meta.get("kind") not in (want, None, "") else []
+            if name in REVIEWS and meta.get("verdict") not in REVIEW_VERDICTS:
+                bad.append(f"review needs `verdict: findings` or `verdict: none`, got {meta.get('verdict')!r}")
+            return bad
+
+        check(p, "planning", planning_extra)
+    for p in sorted((d / "specs").glob("*.md")):
+        check(p, "spec")
+    return out
+
+
+def story_meta(d: Path) -> Dict[str, object]:
+    f = d / STORY_FILE
+    if not f.is_file():
+        raise GateFailure(f"{f}: missing; run init first")
+    return read_doc(f)[0]
+
+
+def set_story_field(d: Path, key: str, value: str) -> None:
+    """Set one frontmatter key in story.md in place (agents never hand-edit the YAML)."""
+    if key not in SETTABLE:
+        raise GateFailure(f"cannot set {key!r}; settable: {', '.join(SETTABLE)}")
+    if key == "status" and value not in STORY_STATUSES:
+        raise GateFailure(f"status must be one of {', '.join(STORY_STATUSES)}")
+    f = d / STORY_FILE
+    read_doc(f)  # refuses a story.md without valid frontmatter
+    lines = f.read_text(encoding="utf-8").splitlines()
+    end = next(i for i in range(1, len(lines)) if lines[i].strip() == "---")
+    new = f"{key}: {value}"
+    for i in range(1, end):
+        if re.match(rf"^{key}:", lines[i]):
+            j = i + 1
+            while j < end and re.match(r"^\s+-\s", lines[j]):
+                j += 1
+            lines[i:j] = [new]
+            break
+    else:
+        lines.insert(end, new)
+    f.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def story_epic(d: Path) -> str:
+    """The beads epic id recorded in story.md's frontmatter."""
+    epic = str(story_meta(d).get("beads_epic") or "").strip()
+    if not epic:
+        raise GateFailure(f"{d / STORY_FILE}: no `beads_epic` in the frontmatter; run gather first")
+    return epic
+
+
+def _item_summary(d: Path) -> dict:
+    meta: Dict[str, object] = {}
+    try:
+        meta = story_meta(d)
+    except GateFailure:
+        pass
+
+    def docs(sub: str, keys: Sequence[str]) -> List[dict]:
+        rows = []
+        for p in sorted((d / sub).glob("**/*.md")):
+            try:
+                m = read_doc(p)[0]
+            except GateFailure:
+                m = {}
+            rows.append({"path": str(p.relative_to(d)), **{k: m.get(k, "") for k in keys}})
+        return rows
+
+    return {
+        "id": d.name,
+        "path": str(d),
+        "title": meta.get("title", ""),
+        "status": meta.get("status", ""),
+        "external_id": meta.get("external_id", ""),
+        "beads_epic": meta.get("beads_epic", ""),
+        "wiki": docs("wiki", ("title", "source", "summary", "tags")),
+        "planning": docs("planning", ("kind", "status")),
+        "specs": docs("specs", ("kind", "status")),
+        "problems": lint_item(d),
+    }
+
+
+def build_index(root: Path, project: Optional[str] = None, story: Optional[str] = None) -> dict:
+    """Everything the harness can discover under root, from frontmatter alone."""
+    names = [_check_id("project", project)] if project else list_projects(root)
+    projects = []
+    for name in names:
+        pdir = root / name
+        items = sorted(p for p in (pdir / "work-items").glob("*") if p.is_dir())
+        if story:
+            items = [p for p in items if p.name == story]
+        projects.append(
+            {
+                "name": name,
+                "repos": sorted(p.name for p in (pdir / "repos").glob("*") if p.is_dir()),
+                "work_items": [_item_summary(p) for p in items],
+            }
+        )
+    return {"root": str(root), "projects": projects}
+
+
+def wiki_pages(d: Path, grep: Optional[str] = None) -> List[dict]:
+    pages = _item_summary(d)["wiki"]
+    if grep:
+        needle = grep.lower()
+        pages = [p for p in pages if needle in json.dumps(p, default=str).lower()]
+    return pages
 
 
 _QUESTION_HEAD = re.compile(r"^##\s+((?:Q|ASK)\d+)\b[ \t]*(.*)$")
@@ -100,38 +411,296 @@ def parse_questions(text: str) -> List[Dict[str, object]]:
     return out
 
 
+def question_ids(d: Path) -> List[str]:
+    q = planning_file(d, "questions.md")
+    return [str(e["id"]) for e in parse_questions(q.read_text(encoding="utf-8"))] if q.is_file() else []
+
+
 def unanswered(d: Path) -> List[str]:
-    q = d / "questions.md"
+    q = planning_file(d, "questions.md")
     if not q.is_file():
         return []
     return [str(e["id"]) for e in parse_questions(q.read_text(encoding="utf-8")) if not str(e["answer"]).strip()]
-
-
-def story_epic(d: Path) -> str:
-    """The beads epic id recorded on the `- Beads epic:` line of story.md."""
-    f = d / "story.md"
-    text = f.read_text(encoding="utf-8") if f.is_file() else ""
-    m = re.search(r"^-\s*Beads epic:[ \t]*([A-Za-z0-9._-]+)[ \t]*$", text, re.MULTILINE)
-    if not m:
-        raise GateFailure(f"{f}: no `- Beads epic: <id>` line; run gather first")
-    return m.group(1)
 
 
 def sha256_file(p: Path) -> str:
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
 
+def sha256_specs(d: Path) -> str:
+    h = hashlib.sha256()
+    for p in sorted((d / "specs").glob("*.md")):
+        h.update(p.name.encode() + b"\0" + p.read_bytes() + b"\0")
+    return h.hexdigest()
+
+
 def approve(d: Path, by: str) -> Path:
-    grapes = d / "grapes.md"
+    grapes = planning_file(d, "grapes.md")
     if not grapes.is_file() or not grapes.read_text(encoding="utf-8").strip():
-        raise GateFailure("cannot approve: grapes.md is missing or empty")
+        raise GateFailure("cannot approve: planning/grapes.md is missing or empty")
+    gate_plan(d)
     left = unanswered(d)
     if left:
         raise GateFailure("cannot approve: unanswered questions: " + ", ".join(left))
-    p = d / "approval.md"
+    p = planning_file(d, "approval.md")
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    p.write_text(f"APPROVED\ngrapes-sha256: {sha256_file(grapes)}\nby: {by}\nat: {now}\n", encoding="utf-8")
+    p.write_text(
+        f"APPROVED\ngrapes-sha256: {sha256_file(grapes)}\nspecs-sha256: {sha256_specs(d)}\nby: {by}\nat: {now}\n",
+        encoding="utf-8",
+    )
+    set_story_field(d, "status", "approved")
     return p
+
+
+# --------------------------------------------------------------------------- reviews
+#
+# A review (planning/challenge.md, planning/critique.md) is a list of findings the
+# reviewer writes and the author answers:
+#
+#   ## F1 BLOCKER | where | what is wrong
+#   Failure: what it allows
+#   Change: suggested change
+#   Disposition: ACCEPTED: <what changed, where> | REJECTED: <evidence> | ESCALATED: Q<n>
+#
+# The gate reads dispositions, never the author's claim that they are done.
+
+_FINDING_HEAD = re.compile(r"^##\s+(F\d+)\s+(BLOCKER|MAJOR|MINOR)\b[ \t]*(.*)$")
+_DISPOSITION = re.compile(r"^Disposition:[ \t]*(.*)$")
+_ATTACKS_HEAD = re.compile(r"^##\s+Attacks tried\s*$", re.IGNORECASE)
+MIN_ATTACKS = 5
+MIN_ACCEPT_CHARS = 10
+MIN_REJECT_CHARS = 20
+
+
+def parse_findings(text: str) -> List[Dict[str, str]]:
+    out: List[Dict[str, str]] = []
+    cur: Optional[Dict[str, str]] = None
+    in_disp = False
+    for line in text.splitlines():
+        head = _FINDING_HEAD.match(line)
+        if head:
+            cur = {"id": head.group(1), "severity": head.group(2), "title": head.group(3).strip(" |"), "disposition": ""}
+            out.append(cur)
+            in_disp = False
+            continue
+        if line.startswith("## "):
+            cur, in_disp = None, False
+            continue
+        if cur is None:
+            continue
+        disp = _DISPOSITION.match(line)
+        if disp:
+            in_disp = True
+            cur["disposition"] = disp.group(1).strip()
+        elif in_disp and line.strip():
+            cur["disposition"] = (cur["disposition"] + " " + line.strip()).strip()
+    return out
+
+
+def attacks_tried(text: str) -> int:
+    count, inside = 0, False
+    for line in text.splitlines():
+        if _ATTACKS_HEAD.match(line):
+            inside = True
+        elif line.startswith("## "):
+            inside = False
+        elif inside and re.match(r"^\s*[-*]\s+\S", line):
+            count += 1
+    return count
+
+
+def review_problems(d: Path, kind: str) -> List[str]:
+    p = planning_file(d, f"{kind}.md")
+    if not p.is_file():
+        return [f"planning/{kind}.md is missing: the {kind} step has not run"]
+    try:
+        meta, body = read_doc(p)
+    except GateFailure as exc:
+        return [str(exc).split(": ", 1)[-1]]
+    verdict = meta.get("verdict")
+    findings = parse_findings(body)
+    problems: List[str] = []
+    if verdict not in REVIEW_VERDICTS:
+        return [f"planning/{kind}.md: frontmatter needs `verdict: findings` or `verdict: none`"]
+    if verdict == "none":
+        if findings:
+            problems.append(f"{kind}: `verdict: none` but {len(findings)} findings are listed")
+        if attacks_tried(body) < MIN_ATTACKS:
+            problems.append(
+                f"{kind}: an empty review must list at least {MIN_ATTACKS} bullets under `## Attacks tried`: "
+                "silence is not approval"
+            )
+        return problems
+    if not findings:
+        return [f"{kind}: `verdict: findings` but no `## F<n> <BLOCKER|MAJOR|MINOR> | where | what` entry"]
+    asked = set(question_ids(d))
+    for f in findings:
+        disp, tag = f["disposition"], f["id"]
+        verb, _, rest = disp.partition(":")
+        verb, rest = verb.strip().upper(), rest.strip()
+        if verb == "ACCEPTED" and len(rest) >= MIN_ACCEPT_CHARS:
+            continue
+        if verb == "REJECTED" and f["severity"] == "BLOCKER":
+            problems.append(f"{kind} {tag} is a BLOCKER: ACCEPT it or ESCALATED to a question; it cannot be rejected")
+        elif verb == "REJECTED" and len(rest) >= MIN_REJECT_CHARS:
+            continue
+        elif verb == "ESCALATED":
+            ref = rest.split()[0].strip(".,;") if rest else ""
+            if ref not in asked:
+                problems.append(f"{kind} {tag} is ESCALATED to {ref or '(nothing)'}, which is not in planning/questions.md")
+        elif not disp:
+            problems.append(f"{kind} {tag} ({f['severity']}) has no Disposition")
+        else:
+            problems.append(
+                f"{kind} {tag} Disposition {disp!r} must be ACCEPTED: <{MIN_ACCEPT_CHARS}+ chars what changed>, "
+                f"REJECTED: <{MIN_REJECT_CHARS}+ chars of evidence>, or ESCALATED: Q<n>"
+            )
+    return problems
+
+
+def gate_review(d: Path, kind: str) -> None:
+    if kind not in REVIEWS:
+        raise GateFailure(f"unknown review {kind!r}; one of {', '.join(REVIEWS)}")
+    problems = review_problems(d, kind)
+    if problems:
+        raise GateFailure("; ".join(problems))
+
+
+# --------------------------------------------------------------------------- traceability
+#
+# Every acceptance criterion (story.md, `- AC<n>: ...` under `## WHAT`) is covered by a
+# spec row (specs/*.md table, `S<n>` with a Covers column); every spec row is pinned by a
+# grape (planning/grapes.md, `- Spec: S1, S2`). A row that covers no criterion is scope
+# creep, a criterion with no row is an untested promise.
+
+_AC_LINE = re.compile(r"^\s*[-*]\s+(AC\d+)\b[:.)]?[ \t]*(.*)$")
+_SPEC_ID = re.compile(r"^S\d+$")
+_GRAPE_HEAD = re.compile(r"^##\s+(G\d+)\b[ \t]*(.*)$")
+_SPEC_REF = re.compile(r"^\s*[-*]\s+Spec:[ \t]*(.*)$", re.IGNORECASE)
+
+
+def acceptance_criteria(d: Path) -> List[str]:
+    body = read_doc(d / STORY_FILE)[1]
+    out, inside = [], False
+    for line in body.splitlines():
+        if re.match(r"^##\s+WHAT\b", line):
+            inside = True
+        elif line.startswith("## "):
+            inside = False
+        elif inside:
+            m = _AC_LINE.match(line)
+            if m:
+                out.append(m.group(1))
+    return out
+
+
+def _cells(line: str) -> List[str]:
+    return [c.strip() for c in line.strip().strip("|").split("|")]
+
+
+def spec_rows(d: Path) -> Tuple[List[Dict[str, object]], List[str]]:
+    rows: List[Dict[str, object]] = []
+    problems: List[str] = []
+    for p in sorted((d / "specs").glob("*.md")):
+        head: Optional[List[str]] = None
+        for line in read_doc(p)[1].splitlines():
+            if not line.strip().startswith("|"):
+                head = None if head and not line.strip() else head
+                continue
+            cells = _cells(line)
+            if head is None:
+                names = [c.lower() for c in cells]
+                if any("covers" in n for n in names):
+                    head = names
+                continue
+            if set("".join(cells)) <= set("-: "):
+                continue
+            col = lambda word: next((i for i, n in enumerate(head or []) if word in n), None)  # noqa: E731
+            ci, ti = col("covers"), col("test")
+            if ci is None or ti is None:
+                problems.append(f"{p.name}: the table needs a `Covers` and a `Pinned by test` column")
+                break
+            rid = cells[0]
+            if not _SPEC_ID.match(rid):
+                problems.append(f"{p.name}: row id {rid!r} is not S<n>")
+                continue
+            covers = [c for c in re.split(r"[,\s]+", cells[ci]) if c]
+            rows.append({"id": rid, "covers": covers, "test": cells[ti] if ti < len(cells) else "", "file": p.name})
+    return rows, problems
+
+
+def grapes_spec_refs(d: Path) -> Tuple[Dict[str, List[str]], List[str]]:
+    p = planning_file(d, "grapes.md")
+    refs: Dict[str, List[str]] = {}
+    problems: List[str] = []
+    cur: Optional[str] = None
+    for line in read_doc(p)[1].splitlines() if p.is_file() else []:
+        head = _GRAPE_HEAD.match(line)
+        if head:
+            cur = head.group(1)
+            refs[cur] = []
+            continue
+        ref = _SPEC_REF.match(line)
+        if ref and cur:
+            refs[cur] += [s for s in re.split(r"[,\s]+", ref.group(1)) if s]
+    return refs, problems
+
+
+def trace_problems(d: Path, upto: str = "grapes") -> List[str]:
+    out: List[str] = []
+    acs = acceptance_criteria(d)
+    if not acs:
+        return ["story.md: no `- AC<n>: ...` acceptance criteria under `## WHAT`; the plan has nothing to trace"]
+    if len(set(acs)) != len(acs):
+        out.append("story.md: duplicate acceptance criterion ids")
+    rows, problems = spec_rows(d)
+    out += problems
+    ids = [str(r["id"]) for r in rows]
+    if len(set(ids)) != len(ids):
+        out.append("specs: duplicate spec row ids: " + ", ".join(sorted({i for i in ids if ids.count(i) > 1})))
+    covered = set()
+    for r in rows:
+        if not str(r["test"]).strip() or str(r["test"]).strip() in ("-", "TBD", "tbd"):
+            out.append(f"spec {r['id']}: no test named in `Pinned by test`")
+        if not r["covers"]:
+            out.append(f"spec {r['id']}: covers no acceptance criterion (scope creep, or a missing AC)")
+        for c in r["covers"]:  # type: ignore[union-attr]
+            if c not in acs:
+                out.append(f"spec {r['id']}: covers {c}, which story.md does not define")
+            covered.add(c)
+    out += [f"{ac}: no spec row covers it (an untested promise)" for ac in acs if ac not in covered]
+    if upto == "specs":
+        return out
+    refs, _ = grapes_spec_refs(d)
+    if not refs:
+        out.append("planning/grapes.md: no `## G<n>` grapes found")
+    pinned = set()
+    for g, specs in refs.items():
+        if not specs:
+            out.append(f"{g}: no `- Spec: S<n>` line, so it pins no behaviour")
+        for s in specs:
+            if s not in ids:
+                out.append(f"{g}: pins {s}, which no spec defines")
+            pinned.add(s)
+    out += [f"spec {i}: no grape pins it (nothing would build or test it)" for i in ids if i not in pinned]
+    return out
+
+
+def gate_trace(d: Path, upto: str = "grapes") -> None:
+    problems = trace_problems(d, upto)
+    if problems:
+        raise GateFailure("; ".join(problems))
+
+
+def gate_plan(d: Path) -> None:
+    """Everything about the plan a machine can check, before a human spends attention on it."""
+    problems = lint_item(d)
+    for kind in REVIEWS:
+        problems += review_problems(d, kind)
+    if not problems:
+        problems += trace_problems(d)
+    if problems:
+        raise GateFailure("; ".join(problems))
 
 
 # --------------------------------------------------------------------------- gates
@@ -145,18 +714,23 @@ def gate_questions(d: Path) -> None:
 
 def gate_approval(d: Path) -> None:
     gate_questions(d)
-    p = d / "approval.md"
+    p = planning_file(d, "approval.md")
     if not p.is_file():
         raise GateFailure("no approval.md: awaiting human approval")
     lines = p.read_text(encoding="utf-8").splitlines()
     if not lines or lines[0].strip() != "APPROVED":
         raise GateFailure("approval.md does not start with APPROVED")
-    recorded = next((ln.split(":", 1)[1].strip() for ln in lines if ln.startswith("grapes-sha256:")), "")
-    grapes = d / "grapes.md"
+
+    def recorded(key: str) -> str:
+        return next((ln.split(":", 1)[1].strip() for ln in lines if ln.startswith(key + ":")), "")
+
+    grapes = planning_file(d, "grapes.md")
     if not grapes.is_file():
-        raise GateFailure("grapes.md is missing")
-    if recorded != sha256_file(grapes):
+        raise GateFailure("planning/grapes.md is missing")
+    if recorded("grapes-sha256") != sha256_file(grapes):
         raise GateFailure("grapes.md changed after the approval: re-approve the current plan")
+    if recorded("specs-sha256") != sha256_specs(d):
+        raise GateFailure("specs/ changed after the approval: re-approve the current plan")
 
 
 # --------------------------------------------------------------------------- tracker (beads)
@@ -305,24 +879,59 @@ def jira_transition(key: str, name: str) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="tr", description=__doc__.split("\n\n")[0])
-    p.add_argument("--root", help=f"stories root (env TR_STORIES, default {DEFAULT_ROOT})")
+    # --root and --project are accepted before or after the subcommand; SUPPRESS keeps an
+    # unset one from overwriting the other position.
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--root", default=argparse.SUPPRESS, help=f"projects root (env TR_PROJECTS, default {DEFAULT_ROOT})")
+    common.add_argument(
+        "--project", default=argparse.SUPPRESS, help="project name (env TR_PROJECT; optional when a KEY is unique under the root)"
+    )
+    p = argparse.ArgumentParser(prog="tr", description=__doc__.split("\n\n")[0], parents=[common])
     sub = p.add_subparsers(dest="cmd", required=True)
+    _add = sub.add_parser
+    sub.add_parser = lambda *a, **k: _add(*a, parents=[common], **k)  # type: ignore[method-assign]
 
-    s = sub.add_parser("init", help="scaffold a story directory")
+    s = sub.add_parser("init", help="scaffold a work item (and its project) from the templates")
     s.add_argument("story")
     s.add_argument("--title", default="")
+    s.add_argument("--repo", action="append", default=[], help="a repo under the project's repos/ (repeatable)")
 
     sub.add_parser("epic", help="print the beads epic id recorded in story.md").add_argument("story")
 
-    s = sub.add_parser("approve", help="record human approval of the current grapes.md")
+    s = sub.add_parser("path", help="print where a part of a work item lives")
+    s.add_argument("story")
+    s.add_argument("part", choices=("story", "repos") + ITEM_DIRS)
+
+    s = sub.add_parser("set", help="set a story.md frontmatter key: " + ", ".join(SETTABLE))
+    s.add_argument("story")
+    s.add_argument("key")
+    s.add_argument("value")
+
+    s = sub.add_parser("index", help="JSON of every project, repo and work item, from frontmatter alone")
+    s.add_argument("story", nargs="?")
+
+    sub.add_parser("lint", help="check the frontmatter of a work item").add_argument("story", nargs="?")
+
+    s = sub.add_parser("wiki", help="list a work item's wiki pages (title, source, summary)")
+    s.add_argument("story")
+    s.add_argument("--grep", help="keep pages whose frontmatter mentions this")
+
+    s = sub.add_parser("approve", help="record human approval of the current plan")
     s.add_argument("story")
     s.add_argument("--by", default=os.environ.get("USER", "human"))
 
     g = sub.add_parser("gate", help="exit 0 to pass, 1 to refuse")
     gs = g.add_subparsers(dest="gate", required=True)
-    for name in ("questions", "approval"):
+    _gadd = gs.add_parser
+    gs.add_parser = lambda *a, **k: _gadd(*a, parents=[common], **k)  # type: ignore[method-assign]
+    for name in ("questions", "approval", "plan"):
         gs.add_parser(name).add_argument("story")
+    x = gs.add_parser("review", help="every finding in challenge/critique has a valid disposition")
+    x.add_argument("story")
+    x.add_argument("kind", choices=REVIEWS)
+    x = gs.add_parser("trace", help="acceptance criteria <-> spec rows <-> grapes")
+    x.add_argument("story")
+    x.add_argument("--upto", choices=("specs", "grapes"), default="grapes")
     for name in ("grapes-closed", "dev-done"):
         x = gs.add_parser(name)
         x.add_argument("story")
@@ -345,19 +954,47 @@ def build_parser() -> argparse.ArgumentParser:
 
 def run(argv: Optional[Sequence[str]] = None, bd: Runner = bd_runner) -> int:
     args = build_parser().parse_args(argv)
+    args.root, args.project = getattr(args, "root", None), getattr(args, "project", None)
     try:
+        root = projects_root(args.root)
+
+        def item() -> Path:
+            return story_dir(root, args.story, args.project)
+
         if args.cmd == "init":
-            print(init_story(stories_root(args.root), args.story, args.title))
+            print(init_story(root, args.story, args.title, args.project, args.repo))
         elif args.cmd == "epic":
-            print(story_epic(story_dir(stories_root(args.root), args.story)))
+            print(story_epic(item()))
+        elif args.cmd == "path":
+            print(path_of(item(), args.part).resolve())
+        elif args.cmd == "set":
+            set_story_field(item(), args.key, args.value)
+        elif args.cmd == "index":
+            print(json.dumps(build_index(root, args.project, args.story), indent=2, default=str))
+        elif args.cmd == "lint":
+            dirs = [item()] if args.story else [Path(w["path"]) for pr in build_index(root, args.project)["projects"] for w in pr["work_items"]]
+            problems = [f"{d.name}/{m}" for d in dirs for m in lint_item(d)]
+            if problems:
+                raise GateFailure("\n" + "\n".join(problems))
+            print(f"PASS lint ({len(dirs)} work item(s))")
+        elif args.cmd == "wiki":
+            for pg in wiki_pages(item(), args.grep):
+                tags = pg["tags"] if isinstance(pg["tags"], list) else []
+                print(f"{pg['path']} | {pg['source'] or '?'} | {pg['title'] or '(no title)'} | {pg['summary'] or '(no summary)'}" + (f" | {', '.join(tags)}" if tags else ""))
         elif args.cmd == "approve":
-            print(approve(story_dir(stories_root(args.root), args.story), args.by))
+            print(approve(item(), args.by))
         elif args.cmd == "gate":
-            d = story_dir(stories_root(args.root), args.story)
+            d = item()
             if args.gate == "questions":
                 gate_questions(d)
             elif args.gate == "approval":
                 gate_approval(d)
+            elif args.gate == "plan":
+                gate_plan(d)
+            elif args.gate == "review":
+                gate_review(d, args.kind)
+            elif args.gate == "trace":
+                gate_trace(d, args.upto)
             elif args.gate == "grapes-closed":
                 gate_grapes_closed(args.epic, bd)
             else:

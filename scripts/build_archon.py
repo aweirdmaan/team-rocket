@@ -29,7 +29,7 @@ def build() -> Dict[str, bytes]:
         text = render(step.read_text(encoding="utf-8"), "archon")
         head, _, body = text.partition("\n---\n")  # frontmatter first, then the generated marker
         files[f"commands/team-rocket-{step.stem}.md"] = (head + "\n---\n" + HEADER + body).encode()
-    for name in ("philosophy.md", "opinions.md", "failure-modes.md", "beads-dir.example"):
+    for name in ("layout.md", "philosophy.md", "opinions.md", "failure-modes.md", "beads-dir.example"):
         files[f"team-rocket/{name}"] = (ROOT / "core" / name).read_bytes()
     for sub in ("roles", "templates"):
         for f in sorted((ROOT / "core" / sub).glob("*.md")):

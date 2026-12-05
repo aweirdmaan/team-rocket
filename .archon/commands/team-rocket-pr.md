@@ -18,6 +18,6 @@ Delivery shape (human decision): one stacked MR/PR per grape, plus one epic roll
 3. Open the stack (`glab` for GitLab, `gh` for GitHub), reusing any MR/PR that already exists for a branch:
    - the first grape targets the default branch; every later grape targets the previous grape's branch.
    - Title: the grape's beads title, verbatim. Body: what the grape does, its spec coverage, and the verification evidence from its beads close reason. Only name files that exist on the branch; check before writing.
-4. Never write "complete" or claim an acceptance row proven without checking: diff `grapes.md` against the closed beads tasks and claim only what is closed and evidenced. Open the epic roll-up from the full branch to the default branch: story id + "epic roll-up", the WHY, the acceptance criteria, the sign-off evidence, and an index of the grape PRs in merge order.
+4. Never write "complete" or claim an acceptance row proven without checking: diff `planning/grapes.md` against the closed beads tasks and claim only what is closed and evidenced. Open the epic roll-up from the full branch to the default branch: story id + "epic roll-up", the WHY, the acceptance criteria, the sign-off evidence, and an index of the grape PRs in merge order.
 5. Comment all PR URLs on the epic, stack order stated.
 6. If the story has an external id, post the roll-up URL and status with `python3 .archon/team-rocket/tr.py jira comment <KEY> <file>`. If you skip or fail any step, say so in your final message; never announce a step and silently drop it.

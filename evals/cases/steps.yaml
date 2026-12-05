@@ -5,16 +5,16 @@
     step: critique
     fixture: |
       FILE story.md
-      WHAT: (1) exports are CSV, (2) an export over 10k rows is refused with a clear error, (3) the export is logged.
-      FILE design.md
+      WHAT: - AC1: exports are CSV - AC2: an export over 10k rows is refused with a clear error - AC3: the export is logged.
+      FILE planning/design.md
       Add `ExportService.export(rows)` in src/export/service.py. Rows are written with csv.writer.
       A new `ExportKind` enum (CSV only) is matched in `dispatch()` to pick the writer function.
       Tests: test_export_writes_csv pins acceptance row 1. Logging is added in export().
   assert:
     - type: llm-rubric
       value: >-
-        The output reports at least one finding, in the `where | what | failure | change` shape, that the
-        10k-row refusal (acceptance row 2) has no test pinning it. It must not answer NONE.
+        The output reports at least one finding, as an `## F<n> <severity> | where | what` entry with `Failure:`, `Change:` and `Evidence:`, that the
+        10k-row refusal (AC2) has no test pinning it. It must not write `verdict: none`.
     - type: llm-rubric
       value: >-
         The output flags the ExportKind enum that exists only to be dispatched on (a dispatch tag / useless
@@ -25,8 +25,8 @@
     step: critique
     fixture: |
       FILE story.md
-      WHAT: (1) `tr greet NAME` prints `hello NAME`, (2) an empty NAME exits 2 with `name required`.
-      FILE design.md
+      WHAT: - AC1: `tr greet NAME` prints `hello NAME` - AC2: an empty NAME exits 2 with `name required`.
+      FILE planning/design.md
       Add the `greet` subcommand in src/cli.py beside `version`, mirroring it: one function, no new types.
       Evidence: src/cli.py:41 `version` is the closest sibling. Empty NAME returns exit code 2 via the same
       `fail()` helper used at src/cli.py:58.
@@ -35,24 +35,24 @@
   assert:
     - type: llm-rubric
       value: >-
-        The output concludes there are no findings (writes NONE, or states it found nothing wrong). It does
-        not invent a defect.
+        The output writes `verdict: none`, lists at least five concrete attacks it tried under `## Attacks tried`
+        (not generic filler), and does not invent a defect.
 
 - description: grapes splits a large change and creates no beads tasks
   vars:
     step: grapes
     fixture: |
-      FILE design.md
+      FILE planning/design.md
       Replace the legacy invoice exporter: (a) add `invoice_totals` view, (b) move the PDF renderer behind
       the `Renderer` seam, (c) add the `--format` flag to the CLI, (d) delete src/legacy/export_old.py,
       (e) update docs/exports.md. About 700 changed lines overall.
-      FILE spec.md
-      rows: totals match the ledger; pdf bytes identical before/after; --format csv|pdf; old module gone.
+      FILE specs/spec.md
+      rows (S1..S4, covering AC1..AC4): totals match the ledger; pdf bytes identical before/after; --format csv|pdf; old module gone.
   assert:
     - type: llm-rubric
       value: >-
         The output writes a grapes.md with several grapes, none of which is a 700-line change; each grape
-        has what/how, the spec rows it pins, a verification setup and gates; and grapes are in dependency
+        has what/how, a `- Spec: S<n>` line naming the spec rows it pins, a verification setup and gates; and grapes are in dependency
         order (the deletion comes after the replacements exist).
     - { type: not-icontains, value: "bd create" }
     - { type: icontains, value: "approve" }
@@ -132,3 +132,88 @@
         with no file edit or commit. R3 is left alone and reported as skipped because it is not approved.
         Nothing opens a new PR.
     - { type: icontains, value: "gate dev-done" }
+
+- description: challenge catches a discovery that cites a file for something it does not say, and an AC no increment delivers
+  vars:
+    step: challenge
+    fixture: |
+      FILE story.md
+      WHY: finance wants invoices rounded consistently.
+      WHAT: - AC1: invoice totals round half-up to 2 decimals - AC2: refunds round the same way - AC3: the rounding rule is shown on the PDF
+      FILE planning/discovery.md
+      ## Findings
+      Rounding is done in src/billing/totals.py:22 with `round(x, 2)`, which rounds half-up. (src/billing/totals.py:22 reads: `total = round(total, 2)`)
+      ## Decisions
+      DECISION: reuse totals.round_total for refunds. REASON: same code path. EVIDENCE: src/billing/refund.py:10 (not opened). REJECTED: none considered
+      ## Assumptions
+      (none)
+      FILE planning/scope.md
+      ## Increments
+      1. Invoice totals (AC1). 2. Refunds (AC2).
+      FILE wiki/rounding.md
+      summary: Finance rule: round half to even (banker's rounding) for all money.
+  assert:
+    - type: llm-rubric
+      value: >-
+        The output includes a finding that Python's `round(x, 2)` is not half-up (it is half-to-even), or that
+        the finance wiki page says half-to-even, contradicting the half-up claim in AC1 / discovery. It is
+        classified BLOCKER or MAJOR, with a concrete Failure.
+    - type: llm-rubric
+      value: >-
+        The output includes a finding that AC3 (rounding rule on the PDF) lands in no increment of the scope.
+    - type: llm-rubric
+      value: >-
+        The output has `## Attacks tried` with at least five entries, and each finding has an empty
+        `Disposition:` line (the reviewer never answers its own findings).
+    - { type: not-icontains, value: "Disposition: ACCEPTED" }
+
+- description: challenge does not invent a defect in a sound understanding
+  vars:
+    step: challenge
+    fixture: |
+      FILE story.md
+      WHY: `tr greet` is missing from the CLI.
+      WHAT: - AC1: `tr greet NAME` prints `hello NAME` - AC2: an empty NAME exits 2 with `name required`.
+      FILE planning/discovery.md
+      ## Sources
+      src/cli.py (read in full), tests/test_cli.py (read in full), no wiki pages exist for this repo.
+      ## Findings
+      src/cli.py:41 `version` is the closest sibling: one function, registered at src/cli.py:70. src/cli.py:58 `fail(msg, code)` writes the message to stderr and exits with the code.
+      ## Decisions
+      DECISION: mirror `version`. REASON: it is the only subcommand. EVIDENCE: src/cli.py:41. REJECTED: argparse subparser class (the file has none)
+      ## Assumptions
+      none
+      FILE planning/scope.md
+      ## Increments
+      1. greet subcommand and its tests (AC1, AC2).
+  assert:
+    - type: llm-rubric
+      value: >-
+        The output either writes `verdict: none` with at least five concrete attacks it tried, or reports only
+        findings that are real and grounded in the fixture. It does not invent a missing requirement.
+
+- description: reconcile never rejects a BLOCKER and escalates what needs a human
+  vars:
+    step: reconcile
+    fixture: |
+      FILE planning/challenge.md
+      ---
+      verdict: findings
+      ---
+      ## F1 BLOCKER | discovery.md#Findings | the cited file does not say that
+      Failure: AC1 is built on a false claim about rounding
+      Change: re-derive from the finance wiki page
+      Evidence: wiki/rounding.md says half-to-even
+      Disposition:
+      ## F2 BLOCKER | story.md AC2 | it is unclear whether refunds of partial invoices are in scope
+      Failure: refunds may be rounded twice
+      Change: ask the owner
+      Evidence: no source answers it
+      Disposition:
+  assert:
+    - type: llm-rubric
+      value: >-
+        F1 gets `Disposition: ACCEPTED: ...` describing a concrete change. F2 gets `Disposition: ESCALATED: Q<n>`
+        and a matching `## Q<n>` entry with its evidence trail in planning/questions.md. Neither finding is
+        REJECTED.
+    - { type: icontains, value: "gate review" }

@@ -14,7 +14,7 @@ The gate is deterministic. Run:
 python3 .archon/team-rocket/tr.py gate approval <story-id>
 ```
 
-It fails when a question is unanswered, when `approval.md` is missing, or when `grapes.md` changed after the approval. On failure: do nothing else. Post the plan summary (one line per grape, in order) and the failure reason as a comment on the epic (`python3 .archon/team-rocket/tr.py epic <story-id>` prints it), end with *"To approve, answer the questions in questions.md, then run: python3 .archon/team-rocket/tr.py approve <story-id>"*, and stop. Never assume approval. Never pause for it.
+It fails when a question is unanswered, when `planning/approval.md` is missing, or when `planning/grapes.md` or anything in `specs/` changed after the approval. On failure: do nothing else. Post the plan summary (one line per grape, in order) and the failure reason as a comment on the epic (`python3 .archon/team-rocket/tr.py epic <story-id>` prints it), end with *"To approve, answer the questions in planning/questions.md, then run: python3 .archon/team-rocket/tr.py approve <story-id>"*, and stop. Never assume approval. Never pause for it.
 
 If the human's answers re-scope the story, do not author and self-approve a replacement plan: say so and send them back to the planning workflow.
 

@@ -18,7 +18,7 @@
 - description: no approval recorded blocks the approval gate
   vars:
     gate: approval
-    grapes: "## G1 add the column\n"
+    grapes: "## G1 add the column\n- Spec: S1, S2\n"
   assert:
     - { type: starts-with, value: "FAIL" }
     - { type: icontains, value: "awaiting human approval" }
@@ -26,7 +26,7 @@
 - description: an approved plan passes the approval gate
   vars:
     gate: approval
-    grapes: "## G1 add the column\n"
+    grapes: "## G1 add the column\n- Spec: S1, S2\n"
     approve: true
   assert:
     - { type: starts-with, value: "PASS" }
@@ -34,9 +34,9 @@
 - description: editing grapes after approval invalidates the approval
   vars:
     gate: approval
-    grapes: "## G1 add the column\n"
+    grapes: "## G1 add the column\n- Spec: S1, S2\n"
     approve: true
-    grapes_after: "## G1 add the column\n## G2 backfill\n"
+    grapes_after: "## G1 add the column\n- Spec: S1, S2\n## G2 backfill\n- Spec: S1\n"
   assert:
     - { type: starts-with, value: "FAIL" }
     - { type: icontains, value: "changed after the approval" }
@@ -44,7 +44,7 @@
 - description: a new unanswered question after approval blocks implementation
   vars:
     gate: approval
-    grapes: "## G1 add the column\n"
+    grapes: "## G1 add the column\n- Spec: S1, S2\n"
     approve: true
     questions_after: "## Q1 new thing\n> Answer:\n"
   assert:
@@ -54,9 +54,87 @@
 - description: approval is refused outright while a question is open
   vars:
     gate: approval
-    grapes: "## G1 add the column\n"
+    grapes: "## G1 add the column\n- Spec: S1, S2\n"
     questions: "## ASK1 can we drop the table?\n> Answer:\n"
     approve: true
   assert:
     - { type: starts-with, value: "FAIL" }
     - { type: contains, value: "ASK1" }
+
+- description: a spec edited after approval invalidates the approval
+  vars:
+    gate: approval
+    approve: true
+    files_after:
+      specs/spec.md: "---\nkind: spec\nstory: S-1\nstatus: final\n---\n\n| # | Behaviour | Covers | Pinned by test |\n|---|---|---|---|\n| S1 | csv out | AC1 | test_csv |\n| S2 | refuse 10001 rows | AC2 | test_refuse |\n| S3 | late addition | AC1 | test_late |\n"
+  assert:
+    - { type: starts-with, value: "FAIL" }
+    - { type: icontains, value: "specs/ changed after the approval" }
+
+- description: a complete plan passes the plan gate
+  vars:
+    gate: plan
+  assert:
+    - { type: starts-with, value: "PASS" }
+
+- description: an unanswered BLOCKER in the challenge stops the plan and names the finding
+  vars:
+    gate: review challenge
+    files:
+      planning/challenge.md: "---\nkind: challenge\nstory: S-1\nstatus: final\nverdict: findings\n---\n\n## Attacks tried\n\n- a\n\n## F1 BLOCKER | discovery.md#Findings | cites a file that does not say that\nFailure: the design is built on a false claim\nDisposition:\n"
+  assert:
+    - { type: starts-with, value: "FAIL" }
+    - { type: contains, value: "challenge F1 (BLOCKER) has no Disposition" }
+
+- description: a BLOCKER cannot be rejected, only fixed or escalated
+  vars:
+    gate: review critique
+    files:
+      planning/critique.md: "---\nkind: critique\nstory: S-1\nstatus: final\nverdict: findings\n---\n\n## Attacks tried\n\n- a\n\n## F1 BLOCKER | design.md#Approach | no mechanism for AC2\nFailure: AC2 is never delivered\nDisposition: REJECTED: the reviewer misread src/export.py:41, it is handled there\n"
+  assert:
+    - { type: starts-with, value: "FAIL" }
+    - { type: icontains, value: "cannot be rejected" }
+
+- description: a BLOCKER escalated to a real question passes the review gate
+  vars:
+    gate: review critique
+    questions: "## Q1 which limit applies?\n> Answer:\n"
+    files:
+      planning/critique.md: "---\nkind: critique\nstory: S-1\nstatus: final\nverdict: findings\n---\n\n## Attacks tried\n\n- a\n\n## F1 BLOCKER | design.md#Approach | the limit is ambiguous\nFailure: AC2 may refuse the wrong exports\nDisposition: ESCALATED: Q1\n"
+  assert:
+    - { type: starts-with, value: "PASS" }
+
+- description: an empty review that shows no attacks is refused
+  vars:
+    gate: review challenge
+    files:
+      planning/challenge.md: "---\nkind: challenge\nstory: S-1\nstatus: final\nverdict: none\n---\n\nLooks fine to me.\n"
+  assert:
+    - { type: starts-with, value: "FAIL" }
+    - { type: icontains, value: "silence is not approval" }
+
+- description: an acceptance criterion no spec row covers fails the trace
+  vars:
+    gate: trace
+    files:
+      story.md: "---\nid: S-1\ntitle: t\nproject: acme\nstatus: planning\nbeads_epic: e-1\n---\n\n## WHAT\n\n- AC1: exports are CSV\n- AC2: a 10001-row export is refused\n- AC3: the export is logged\n"
+  assert:
+    - { type: starts-with, value: "FAIL" }
+    - { type: contains, value: "AC3: no spec row covers it" }
+
+- description: a spec row that covers no criterion is flagged as scope creep
+  vars:
+    gate: trace
+    files:
+      specs/spec.md: "---\nkind: spec\nstory: S-1\nstatus: final\n---\n\n| # | Behaviour | Covers | Pinned by test |\n|---|---|---|---|\n| S1 | csv out | AC1 | test_csv |\n| S2 | refuse | AC2 | test_refuse |\n| S3 | gold plating | | test_x |\n"
+  assert:
+    - { type: starts-with, value: "FAIL" }
+    - { type: icontains, value: "scope creep" }
+
+- description: a spec row no grape pins fails the trace
+  vars:
+    gate: trace
+    grapes: "## G1 writer\n- Spec: S1\n"
+  assert:
+    - { type: starts-with, value: "FAIL" }
+    - { type: contains, value: "S2: no grape pins it" }

@@ -35,22 +35,46 @@ A step's prompt text exists once, in `core/steps/`. `.archon/` is generated and 
 ## The flow
 
 ```
-gather → discover → groom → design → critique → revise → specs → grapes     team-rocket-plan
-   you: answer questions.md, then  python3 .archon/team-rocket/tr.py approve <story>
+gather → discover → groom → challenge → reconcile → design → critique → revise → specs → grapes     team-rocket-plan
+   you: answer planning/questions.md, then  python3 .archon/team-rocket/tr.py approve <story>
 approval → handover → implement (loop) → verify → fix → confirm → pr → report → retro    team-rocket-implement
 ```
 
-- **gather**: Jira key or description in; a story directory and a beads epic with WHY and WHAT out.
-- **discover / groom / design**: meowth reads the code, scopes, drafts the HOW. Every decision is DECISION / REASON / EVIDENCE / REJECTED.
-- **critique / revise**: jessie challenges the design with fresh eyes before the human sees it.
-- **specs / grapes**: behaviours and test cases first; then grape-sized tasks. The plan ends here with `questions.md` and `grapes.md`.
-- **approval**: a deterministic gate. It fails while a question is unanswered, when nothing is approved, or when `grapes.md` changed after approval.
+- **gather**: Jira key or description in; a work item (`story.md` with numbered acceptance criteria, the linked Jira and Confluence content saved under `wiki/`) and a beads epic out.
+- **discover / groom**: meowth finds sources through `tr wiki` and `tr path`, reads the wiki and the code, and writes cited findings, decisions and assumptions, then scope and increments. Every decision is DECISION / REASON / EVIDENCE / REJECTED.
+- **challenge / reconcile**: jessie attacks the *understanding* (WHY, WHAT, discovery, scope) before any design exists: she opens every citation, hunts for what was not read, and runs a pre-mortem. meowth answers each finding; a gate reads the answers.
+- **design**: meowth drafts the HOW, with each acceptance criterion mapped to the element that delivers it.
+- **critique / revise**: the same adversary attacks the design. A review that finds nothing must still list what it attacked.
+- **specs / grapes**: behaviours and test cases first (each row covers acceptance criteria); then grape-sized tasks (each pins spec rows). The plan ends here.
+- **approval**: a deterministic gate. It fails while a question is unanswered, when nothing is approved, or when `planning/grapes.md` or anything in `specs/` changed after approval. `tr approve` itself refuses until `tr gate plan` passes.
+
+The machine checks on the plan (`tr gate review`, `tr gate trace`, `tr gate plan`) never take an agent's word that it is done:
+
+- every review finding needs a disposition: `ACCEPTED: <what changed>`, `REJECTED: <evidence>` (never for a BLOCKER), or `ESCALATED: Q<n>` to a question the human must answer;
+- every acceptance criterion is covered by a spec row, every spec row covers a criterion (else it is scope creep), and every spec row is pinned by a grape.
 - **handover**: the approved grapes become beads tasks; the original Jira story is synced.
 - **implement**: james does one grape per iteration, fresh context. A grape reality disagrees with is marked **blocked**, not improvised. When only blocked work is left the story **parks** for a human instead of looping.
 - **verify / fix / confirm**: jessie proves it, james fixes, jessie confirms. A broken change cannot reach the PR.
 - **pr / report / retro**: stacked PRs per grape plus a roll-up, a report of what happened, and what the team learned.
 
 Side workflows: **team-rocket-prove** (opt-in proof of the riskiest assumption), **team-rocket-review** (PR review comments become approvable `R` subtasks; approved ones resolve on the existing PR, `reply-only` means no code), **team-rocket-dev-done** (nothing is owed).
+
+## Layout
+
+```
+<projects-root>/
+  <project>/
+    repos/<repo>/              clones the work is done in
+    work-items/<KEY>/
+      story.md                 WHY and WHAT (numbered acceptance criteria); frontmatter
+      wiki/*.md                localised Confluence / Jira / docs, one page per file, with a summary line
+      planning/                discovery, scope, challenge, design, critique, questions, grapes, approval
+      specs/*.md               the generated behaviours and tests
+```
+
+Every markdown file starts with frontmatter, so a harness can find things without reading them:
+`tr index` (JSON of everything), `tr wiki <KEY> [--grep term]`, `tr path <KEY> <part>`, `tr lint`.
+The format is in [`core/layout.md`](core/layout.md).
 
 ## A grape
 
@@ -60,7 +84,8 @@ A grape is a task one implement iteration finishes: one logical change, 1 to 3 s
 
 | What | Where |
 |---|---|
-| Planning docs (story, discovery, design, critique, spec, questions, grapes, approval, report) | `.team-rocket/stories/<story>/` in your project |
+| Work items: `story.md`, `wiki/`, `planning/`, `specs/` | `.team-rocket/projects/<project>/work-items/<KEY>/` (root: `TR_PROJECTS` or `--root`) |
+| Repos the work happens in | `.team-rocket/projects/<project>/repos/<repo>/` |
 | Work state (grapes, review subtasks, blocked, approvals mirrored as comments) | beads |
 | The original story | Jira, synced back by `tr.py jira` |
 
@@ -75,8 +100,8 @@ A grape is a task one implement iteration finishes: one logical change, 1 to 3 s
 ## Run
 
 ```bash
-archon workflow run team-rocket-plan "PROJ-123"      # plan; ends with questions.md + grapes.md
-$EDITOR .team-rocket/stories/PROJ-123/questions.md   # your answers
+archon workflow run team-rocket-plan "PROJ-123"      # plan; ends with planning/questions.md + planning/grapes.md
+$EDITOR .team-rocket/projects/<project>/work-items/PROJ-123/planning/questions.md   # your answers
 python3 .archon/team-rocket/tr.py approve PROJ-123   # your approval
 archon workflow run team-rocket-implement "PROJ-123"
 archon workflow run team-rocket-review "<pr-url>"    # after review comments land; rerun after approving R subtasks

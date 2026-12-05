@@ -9,14 +9,26 @@ One core, independent interfaces. This release covers the core and the Archon
 interface; the KiroCrew app and the Claude Code plugin follow.
 
 ### Added
-- `core/`: the process, written once. 20 canonical step prompts with host
+- `core/`: the process, written once. 22 canonical step prompts with host
   tokens, roles, templates, and `tr.py`, the deterministic half (stdlib only).
-- Planning moves earlier and is split: gather, discover, groom, design,
-  critique, revise, specs, grapes. Planning documents live in a story
-  directory; beads still holds the work.
-- Approval is a gate, not a prompt: `tr.py approve` records a hash of
-  `grapes.md`; editing the plan afterwards or leaving a question unanswered
-  invalidates it.
+- Planning moves earlier and is split: gather, discover, groom, challenge,
+  reconcile, design, critique, revise, specs, grapes. Beads still holds the
+  work.
+- Structured layout: `<projects>/<project>/{repos,work-items/<KEY>/{story.md,
+  wiki,planning,specs}}`, every markdown file with validated frontmatter
+  (`core/layout.md`). The harness discovers it with `tr index`, `tr wiki`,
+  `tr path` and `tr lint` instead of globbing. Jira and Confluence content is
+  localised into `wiki/`.
+- Adversarial review twice in planning: `challenge` attacks the understanding
+  before design, `critique` attacks the design. Findings carry a severity and
+  the author's disposition; a BLOCKER cannot be rejected; an empty review must
+  list what it attacked. `tr gate review` reads the dispositions.
+- Traceability gate: acceptance criteria (`AC<n>`) to spec rows (`S<n>`) to
+  grapes. `tr gate plan` runs every machine check; `tr approve` refuses until it
+  passes.
+- Approval is a gate, not a prompt: `tr.py approve` records hashes of
+  `planning/grapes.md` and `specs/`; editing the plan afterwards or leaving a
+  question unanswered invalidates it.
 - Review round: each PR review comment becomes an approvable `R` subtask with a
   `fix` / `reply-only` / `decline` recommendation; approved ones resolve on the
   existing PR with thread replies; `reply-only` writes no code.

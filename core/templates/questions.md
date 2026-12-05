@@ -1,3 +1,9 @@
+---
+kind: questions
+story: {{STORY}}
+status: draft
+---
+
 # Questions for {{STORY}}
 
 One entry per question, each with its evidence trail. The human answers on the

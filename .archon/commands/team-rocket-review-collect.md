@@ -12,7 +12,7 @@ Input: $ARGUMENTS
 [ -f .archon/team-rocket/beads-dir ] && export BEADS_DIR=$(cat .archon/team-rocket/beads-dir)
 ```
 
-1. Read every human comment on the PR (`glab mr note list` / `gh pr view --comments`, plus inline discussion threads). The PR may belong to a story no `grapes.md` lists; then the PR itself is the source and the story is found from its title.
+1. Read every human comment on the PR (`glab mr note list` / `gh pr view --comments`, plus inline discussion threads). The PR may belong to a story no `planning/grapes.md` lists; then the PR itself is the source and the story is found from its title.
 Rerun-safe: a comment that already has a subtask (match on the quoted text) gets none.
 2. For each remaining comment create a beads subtask under the epic, label `review`, titled `R<n>: <what is asked>`. Its body quotes the comment verbatim, names the file and line it targets, and ends with a recommendation line:
    `RECOMMENDATION: fix | reply-only | decline - <one sentence why>`

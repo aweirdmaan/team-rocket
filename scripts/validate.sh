@@ -47,7 +47,7 @@ while IFS= read -r cmd; do
 done < <(grep -h '^\s*command:' .archon/workflows/*.yaml | sed 's/.*command:[[:space:]]*//' | sort -u)
 
 echo "== artifacts exist =="
-for f in .archon/team-rocket/opinions.md .archon/team-rocket/philosophy.md \
+for f in .archon/team-rocket/layout.md .archon/team-rocket/opinions.md .archon/team-rocket/philosophy.md \
          .archon/team-rocket/failure-modes.md .archon/team-rocket/beads-dir.example \
          .archon/team-rocket/tr.py; do
   if [ -f "$f" ]; then ok "$f"; else bad "$f (missing)"; fi
