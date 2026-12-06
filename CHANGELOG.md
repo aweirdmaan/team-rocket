@@ -44,6 +44,11 @@ interface; the KiroCrew app and the Claude Code plugin follow.
 - `tr migrate <old-dir> --project <p>`: moves v2 stories (`<dir>/<KEY>/story.md`
   ...) into the work-item layout, keeping epic, external id, questions and
   grapes. The v2 approval is dropped (it did not cover `specs/`): re-approve.
+- Reviewer independence is enforced: `challenge` and `critique` run on the `@reviewer`
+  alias (shipped in `.archon/config.yaml`), and a test fails if it resolves to the
+  authors' model.
+- Evals can run on a Claude subscription: `evals/inspect_cc.py` registers a
+  `claude-cli/<model>` provider (text-only tasks: steps and calibration).
 - Review citations are checked: a finding that cites a file that does not exist
   (in the work item, the project or any `repos/` checkout) fails its gate.
 - The story status is a state machine: `approved` only through `tr approve`,

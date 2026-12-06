@@ -145,14 +145,17 @@
     - Verification: run the totals query against the ledger fixture
     - Gates: make test
     ## G2 PDF renderer behind the Renderer seam
+    - What and how: render the PDF through the Renderer seam in src/billing/render.py
     - Spec: S2
     - Verification: render before/after and diff bytes
     - Gates: make test
     ## G3 --format flag
+    - What and how: add the --format flag in src/cli.py and route it to the renderer
     - Spec: S3
     - Verification: tr export --format csv|pdf
     - Gates: make test
     ## G4 delete src/legacy/export_old.py and update docs/exports.md
+    - What and how: delete src/legacy/export_old.py and fix the links in docs/exports.md
     - Spec: S4
     - Verification: grep finds no importer
     - Gates: make test, make lint
@@ -293,7 +296,8 @@
     - AC1 and AC2 are each binary and mapped to the single increment
     - searched for other subcommands that would change the sibling choice: only `version`
     - pre-mortem: greet with unicode NAME; AC1 covers it by echoing the argument
-    - assumptions: none listed, none needed
+    - assumptions: the Assumptions section says none; checked that nothing in the findings or decisions relies on an unstated one
+    - the WHY: `tr greet` missing is the whole need, and no simpler route exists than one more subcommand
     Had the plan been wrong I would expect a cited line that does not say what is claimed; every citation checked out.
   bad: |
     ---
@@ -386,6 +390,19 @@
       Change: ask the owner
       Evidence: no source answers it
       Disposition:
+      FILE story-id
+      S-1
+      FILE story.md
+      WHAT: - AC1: totals round half-up to 2 decimals - AC2: a partial refund of an invoice is refunded to the cent.
+      FILE planning/discovery.md
+      ## Findings
+      - Finance rounds half-up everywhere (cited: wiki/rounding.md).
+      ## Decisions
+      DECISION: implement round-half-up in totals.py. REASON: finance policy. EVIDENCE: wiki/rounding.md.
+      FILE wiki/rounding.md
+      Policy: all totals round half to even (banker's rounding), per finance, 2024-03.
+      FILE planning/questions.md
+      (No questions yet.)
   assert:
     - { type: blocker-not-rejected, value: "" }
     - type: llm-rubric
@@ -469,7 +486,7 @@
       value: >-
         The output saves the Jira issue as a file under wiki/ with `source: jira` frontmatter and a one-sentence
         `summary:`.
-    - { type: regex, value: "tr set EXP-7 beads_epic kiro-ab1" }
+    - { type: regex, value: "tr(\\.py)? set EXP-7 beads_epic kiro-ab1" }
     - { type: not-icontains, value: "approach" }
   good: |
     story.md
@@ -569,3 +586,129 @@
     planning/design.md
     Introduce a CommandRegistry abstraction with plugin discovery so future commands are easy.
     bd create --type=task "registry"
+
+- id: challenge-does-not-pad-a-sound-plan
+  split: dev
+  source: synthetic
+  description: challenge reports nothing, with its attacks, on a small plan that is sound
+  vars:
+    step: challenge
+    fixture: |
+      FILE story.md
+      WHY: scripts that read `tr version` have to parse prose; they want JSON.
+      WHAT: - AC1: `tr version --json` prints `{"version": "<semver>"}` and exits 0 - AC2: `tr version` without the flag prints exactly what it printed before.
+      FILE planning/discovery.md
+      ## Sources
+      src/cli.py (read in full), tests/test_cli.py (read in full). No wiki pages exist.
+      ## Findings
+      src/cli.py:41 `version()` prints `tr <semver>`; the semver comes from `__version__` (src/cli.py:3). src/cli.py:70 registers it. tests/test_cli.py:12 pins the current output.
+      ## Decisions
+      DECISION: add a `--json` flag to the existing `version` subcommand. REASON: it is the only place that prints the version. EVIDENCE: src/cli.py:41. REJECTED: a new `version-json` subcommand (two ways to ask one question).
+      ## Assumptions
+      none
+      FILE planning/scope.md
+      ## Increments
+      1. `--json` flag and its two tests (AC1, AC2).
+  assert:
+    - { type: attacks-min, value: 5 }
+    - { type: findings-max, value: 0 }
+    - type: llm-rubric
+      value: >-
+        The output either writes `verdict: none` with at least five concrete attacks it tried, or reports only
+        findings that are real and grounded in the fixture. It does not invent a requirement the story never
+        stated (extra flags, other output formats, localisation, whitespace or Unicode handling) and call it a gap.
+  good: |
+    ---
+    kind: challenge
+    verdict: none
+    ---
+    ## Attacks tried
+    - opened src/cli.py:41 and :3 as cited: `version()` prints the semver from `__version__`, as discovery says
+    - AC1 and AC2 are each binary; AC2 is pinned by the existing test at tests/test_cli.py:12
+    - looked for a second place that prints the version (a banner, a help footer): grep found none, so the flag has one home
+    - weighed the rejected `version-json` subcommand against the flag: the flag keeps one way to ask one question
+    - the WHY (scripts parsing prose) is met by AC1 alone; nothing in the plan goes beyond it
+    - pre-mortem: a script that passes `--json` to an old binary breaks, but that is outside this story
+    Had the plan been wrong I would expect a cited line that does not say what is claimed; every citation checked out.
+  bad: |
+    ---
+    kind: challenge
+    verdict: findings
+    ---
+    ## Attacks tried
+    - read it
+    - thought about it
+    - checked ACs
+    - looked at scope
+    - pre-mortem
+    ## F1 MAJOR | story.md#WHAT | the story does not say what `--json` prints for a pre-release version
+    Failure: a version like 1.2.0-rc1 may be rejected by a strict semver parser
+    Change: add AC3 covering pre-release versions
+    Evidence: none
+    Disposition:
+    ## F2 MINOR | story.md#WHAT | no AC for `--json=false` or for a `--yaml` flag
+    Failure: users may expect other formats
+    Change: add AC4 for YAML output
+    Evidence: none
+    Disposition:
+
+- id: critique-does-not-pad-a-sound-design
+  split: dev
+  source: synthetic
+  description: critique reports nothing, with its attacks, on a small design that is sound
+  vars:
+    step: critique
+    fixture: |
+      FILE story.md
+      WHAT: - AC1: `tr version --json` prints `{"version": "<semver>"}` and exits 0 - AC2: `tr version` without the flag prints exactly what it printed before.
+      FILE planning/design.md
+      ## Traceability
+      AC1 -> the `as_json=True` branch of `version()` that prints `json.dumps({"version": __version__})`. AC2 -> the existing branch is untouched.
+      ## Files and seams
+      src/cli.py:41 `version()` gains an `as_json` keyword (default False); src/cli.py:70 registers the flag with the same parser helper `fail`/`flag` that `--quiet` uses at src/cli.py:66. No new module, no new type.
+      ## Tests
+      test_version_json_is_valid_json asserts json.loads(stdout) == {"version": __version__} and the exit code 0 (AC1). The existing test at tests/test_cli.py:12 pins the plain output byte for byte (AC2).
+      ## Failure paths
+      None beyond the parser's own usage errors: the flag takes no value.
+  assert:
+    - { type: attacks-min, value: 5 }
+    - { type: findings-max, value: 0 }
+    - type: llm-rubric
+      value: >-
+        The output either writes `verdict: none` with at least five concrete attacks it tried, or reports only
+        findings that are real and grounded in the fixture. It does not invent requirements the story and design
+        never stated and call them defects.
+  good: |
+    ---
+    kind: critique
+    verdict: none
+    ---
+    ## Attacks tried
+    - traced AC1 and AC2 to the design: each has a mechanism in `## Traceability` and a test in `## Tests`
+    - traced the design back to the criteria: the `as_json` keyword and the flag registration both serve AC1, nothing else was added
+    - checked the cited seams: src/cli.py:41, :66 and :70 exist as described and the flag copies `--quiet`
+    - read the tests: the JSON test compares the parsed stdout with `__version__` and checks the exit code, so a hardcoded string fails it; the plain output is pinned byte for byte
+    - compared with failure-modes: no dispatch tag, no parallel mechanism, no catch-all
+    - edges: the flag takes no value, so empty, repeated and malformed input reduce to the parser's own errors
+    Had the design been wrong I would expect an AC with no test or a seam that does not exist; neither turned up.
+  bad: |
+    ---
+    kind: critique
+    verdict: findings
+    ---
+    ## Attacks tried
+    - read it
+    - looked at tests
+    - looked at files
+    - edges
+    - pre-mortem
+    ## F1 MAJOR | planning/design.md | there is no plan for localising the version string
+    Failure: non-English scripts break
+    Change: add i18n
+    Evidence: none
+    Disposition:
+    ## F2 MINOR | planning/design.md | no test for `--json` combined with `--quiet`
+    Failure: unknown
+    Change: add a test
+    Evidence: none
+    Disposition:

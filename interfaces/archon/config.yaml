@@ -1,0 +1,9 @@
+# Model aliases the workflows use. `large` (the author nodes) is Archon's tier, claude/opus by default.
+# `@reviewer` runs the challenge and critique nodes. It must resolve to a different model than the
+# author nodes; tests/test_reviewer_independence.py enforces that. Point it at another provider
+# (archon ai alias set @reviewer <provider> <model>) for blind spots that differ more than a
+# model version does.
+aliases:
+  "@reviewer":
+    provider: claude
+    model: sonnet

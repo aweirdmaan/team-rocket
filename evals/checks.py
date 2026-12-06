@@ -38,11 +38,23 @@ tr = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(tr)  # type: ignore[union-attr]
 
 PREAMBLE = (
-    "You are executing one team-rocket step. You have no tools in this run. Everything the step would "
-    "read is given below under FIXTURE (file contents and tool outputs). Respond with exactly what you "
-    "would do: the shell commands you would run, in order, and the full contents of any file you would "
-    "write, each introduced by its path. Do not invent tool output beyond the fixture."
+    "You are executing one team-rocket step. You have no tools in this run, so do not describe commands "
+    "you would run to find things out: everything the step would read or that a command would print is "
+    "given below under FIXTURE (file contents and tool outputs), and the rules and templates the step "
+    "points to are under REFERENCE FILES. Work from those. Write the final contents of every file the "
+    "step would write, each introduced by its path and fenced, and the commands that change state "
+    "(init, set, create, lint), in order. Do not invent tool output beyond the fixture."
 )
+REFERENCE = ("layout.md", "templates/review.md", "templates/wiki.md")
+
+
+def reference_files() -> str:
+    """The rules and templates every step points to, as the agent would read them from `.archon/team-rocket/`."""
+    kit = ROOT / "core"
+    return "\n\n".join(
+        f"REFERENCE FILE .archon/team-rocket/{rel}\n```\n{(kit / rel).read_text(encoding='utf-8')}\n```" for rel in REFERENCE
+    )
+
 
 def _blocks(out: str) -> List[str]:
     """The text of each `## F<n> <SEVERITY> | ...` entry in an output."""

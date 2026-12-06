@@ -37,6 +37,7 @@ def build() -> Dict[str, bytes]:
     files["team-rocket/tr.py"] = (ROOT / "core" / "tr" / "tr.py").read_bytes()
     for f in sorted((ROOT / "interfaces" / "archon" / "workflows").glob("*.yaml")):
         files[f"workflows/{f.name}"] = f.read_bytes()
+    files["config.yaml"] = (ROOT / "interfaces" / "archon" / "config.yaml").read_bytes()
     return files
 
 

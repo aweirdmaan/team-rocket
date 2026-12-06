@@ -126,7 +126,9 @@ Each story keeps its beads epic, external id, questions and grapes and lands in 
 
 ## Reviewer independence
 
-`challenge` and `critique` run in a fresh context, so they never see the author's reasoning. They share the author's model by default, so their blind spots correlate. For independent ones set `provider:` and `model:` on the `challenge` and `critique` nodes of `.archon/workflows/team-rocket-plan.yaml` (Archon accepts both per node) to a different model than the author nodes use. A `large` tier moved with `archon ai tier set` moves both, which is why the override is per node. Edit `interfaces/archon/workflows/` and regenerate, or edit your installed copy.
+`challenge` and `critique` run in a fresh context, so they never see the author's reasoning, and on the `@reviewer` alias, so not on the author's model. The authors use Archon's `large` tier (claude/opus by default); `.archon/config.yaml` defines `@reviewer` as claude/sonnet. `tests/test_reviewer_independence.py` fails if the two ever resolve to the same model.
+
+A different model version still shares much of its training. For blind spots that differ more, point the alias at another provider: `archon ai alias set @reviewer <provider> <model>`. If your project already has a `.archon/config.yaml`, merge the `aliases:` block into it instead of overwriting.
 
 ## How the team learns
 

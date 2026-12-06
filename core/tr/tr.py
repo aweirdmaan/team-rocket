@@ -572,8 +572,11 @@ def parse_findings(text: str) -> List[Dict[str, str]]:
             cur["evidence"] = ev.group(1).strip()
         elif _LABEL.match(line):
             in_disp = in_ev = False
-        elif in_disp and line.strip():
-            cur["disposition"] = (cur["disposition"] + " " + line.strip()).strip()
+        elif in_disp and line.strip() and not line.strip().startswith("```"):
+            # A wrapped disposition continues; text after an EMPTY `Disposition:` is not one
+            # (a code fence or a closing remark must not turn "no disposition" into an invalid one).
+            if cur["disposition"] or re.match(r"(?i)\s*(ACCEPTED|REJECTED|ESCALATED)\b", line):
+                cur["disposition"] = (cur["disposition"] + " " + line.strip()).strip()
         elif in_ev and line.strip():
             cur["evidence"] = (cur["evidence"] + " " + line.strip()).strip()
     return out

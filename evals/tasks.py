@@ -41,6 +41,7 @@ from inspect_ai.tool import bash, text_editor  # noqa: E402
 from inspect_ai.util import sandbox  # noqa: E402
 
 import checks  # noqa: E402
+import claude_cli  # noqa: E402,F401  (registers the claude-cli/<model> provider)
 
 
 async def grade(out: str, cases: List[dict]) -> Tuple[bool, List[str], List[str]]:
@@ -74,7 +75,7 @@ def run_step(interface: str, variant: str):
 
     async def solve(state: TaskState, gen: Generate) -> TaskState:
         text = checks.step_prompt(interface, state.metadata["step"], variant)
-        state.messages.insert(0, ChatMessageSystem(content=checks.PREAMBLE + "\n\n" + text))
+        state.messages.insert(0, ChatMessageSystem(content=checks.PREAMBLE + "\n\n" + text + ("" if variant == "broken" else "\n\n" + checks.reference_files())))
         return await gen(state)
 
     return solve
@@ -114,7 +115,7 @@ def steps(
     cases = checks.select(checks.load_cases(), split, step)
     if not cases:
         raise ValueError(f"no cases for step={step!r} split={split!r}")
-    samples = [Sample(id=c["id"], input="FIXTURE\n=======\n" + checks.case_fixture(c), metadata=_meta(c)) for c in cases]
+    samples = [Sample(id=c["id"], input="FIXTURE\n=======\n" + checks.case_fixture(c) + "\n\nDo the step now.", metadata=_meta(c)) for c in cases]
     return Task(
         dataset=MemoryDataset(samples, name=f"team-rocket-steps-{interface}-{variant}"),
         solver=[run_step(interface, variant), generate()],

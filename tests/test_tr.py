@@ -255,6 +255,12 @@ class ReviewGateTests(StoryCase):
     def gate(self, kind="critique"):
         tr.gate_review(self.d, kind)
 
+    def test_text_after_an_empty_disposition_is_not_a_disposition(self):
+        text = "## F1 MINOR | a | b\nFailure: x\nDisposition:\n```\n\nThat is the review.\n"
+        self.assertEqual(tr.parse_findings(text)[0]["disposition"], "")
+        wrapped = "## F1 MINOR | a | b\nDisposition:\nACCEPTED: changed the limit\nin two places\n"
+        self.assertEqual(tr.parse_findings(wrapped)[0]["disposition"], "ACCEPTED: changed the limit in two places")
+
     def test_a_review_that_has_not_run_fails(self):
         with self.assertRaisesRegex(tr.GateFailure, "challenge.md is missing"):
             self.gate("challenge")

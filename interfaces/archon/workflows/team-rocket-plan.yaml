@@ -34,13 +34,13 @@ nodes:
     model: large
     context: fresh
 
-  # The adversary runs on its own tier, `large` by default. Point it at a different model
-  # than the author's for independent blind spots:  archon ai tier set large ...  moves both,
-  # so instead set `model:` on the `challenge` and `critique` nodes (see README, "Reviewer independence").
+  # The adversaries run on `@reviewer` (defined in .archon/config.yaml), a different model
+  # from the author nodes' `large`, so their blind spots are not the author's. A test fails if
+  # the two ever resolve to the same model. Point @reviewer at another provider for more.
   - id: challenge
     command: team-rocket-challenge
     depends_on: [groom]
-    model: large
+    model: "@reviewer"
     context: fresh
 
   - id: reconcile
@@ -62,7 +62,7 @@ nodes:
   - id: critique
     command: team-rocket-critique
     depends_on: [design]
-    model: large
+    model: "@reviewer"
     context: fresh
 
   - id: revise

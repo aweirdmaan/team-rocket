@@ -32,6 +32,14 @@ The holdout split is sealed: a run without `-T split=` reads `dev` only, and `-T
 `TR_HOLDOUT=1` for everything) is refused unless `TR_HOLDOUT=1` is set. The weekly judged workflow sets it.
 `tests/test_eval_checks.py` also fails if a holdout fixture's text appears in `core/steps/`.
 
+No API key? `claude-cli/<model>` runs the text-only tasks (`steps`, `calibration`, `discriminate.py`) on your
+logged-in `claude` CLI: `python inspect_cc.py eval tasks.py@steps --model claude-cli/sonnet` (the stock
+`inspect` resolves `--model` before it imports a provider, hence the wrapper). It cannot serve `agents`,
+which needs tool calls and an API model.
+
+Baseline (`baseline.json`) was recorded from one full run on `claude-cli/sonnet`, 3 epochs, all 12+2 cases:
+judge calibration 100%, steps 95%. It is a floor for this model, not a target for another one.
+
 There is no default model. Give the judge its own with `--model-role grader=...`; by default the model
 under test grades.
 
