@@ -174,10 +174,33 @@ def path_of(d: Path, which: str) -> Path:
 # --------------------------------------------------------------------------- frontmatter
 
 
+def _split_list(raw: str) -> List[str]:
+    """Split the inside of `[a, "b, c", d]` on commas that are not inside quotes."""
+    out: List[str] = []
+    cur, quote = "", ""
+    for ch in raw:
+        if quote:
+            cur += ch
+            if ch == quote:
+                quote = ""
+        elif ch in "\"'" and not cur.strip():
+            quote = ch
+            cur += ch
+        elif ch == ",":
+            out.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    out.append(cur)
+    return [_scalar(x) for x in out if x.strip()]
+
+
 def parse_frontmatter(text: str) -> Tuple[Dict[str, object], str]:
     """Split `---` frontmatter from the body. A small YAML subset: `key: value`,
-    `key: [a, b]`, and `key:` followed by `- item` lines. Raises GateFailure on anything else."""
-    if text.startswith("﻿"):
+    `key: [a, "b, c"]`, `key:` followed by `- item` lines, and block scalars (`>` / `|`).
+    A key whose value is a nested map is kept as its raw text, so a wiki export with extra
+    metadata still loads. Raises GateFailure on a malformed line or a repeated key."""
+    if text.startswith("\ufeff"):
         text = text[1:]
     lines = text.splitlines()
     if not lines or lines[0].strip() != "---":
@@ -187,7 +210,14 @@ def parse_frontmatter(text: str) -> Tuple[Dict[str, object], str]:
         raise GateFailure("frontmatter is not closed by a second `---` line")
     meta: Dict[str, object] = {}
     key: Optional[str] = None
+    block: Optional[str] = None  # `>` folded or `|` literal while its indented lines are read
     for n, line in enumerate(lines[1:end], start=2):
+        if block is not None and key is not None and (line.startswith((" ", "\t")) or not line.strip()):
+            prev = str(meta[key])
+            piece = line.strip()
+            meta[key] = (prev + ("\n" if block == "|" else " ") + piece).strip() if piece else prev
+            continue
+        block = None
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         item = re.match(r"^\s+-\s+(.*)$", line)
@@ -198,6 +228,9 @@ def parse_frontmatter(text: str) -> Tuple[Dict[str, object], str]:
             assert isinstance(cast, list)
             cast.append(_scalar(item.group(1)))
             continue
+        if line[:1] in (" ", "\t") and key is not None and isinstance(meta.get(key), str):
+            meta[key] = (str(meta[key]) + "\n" + line.strip()).strip()  # a nested map, kept as raw text
+            continue
         m = re.match(r"^([A-Za-z_][A-Za-z0-9_-]*):[ \t]*(.*)$", line)
         if not m:
             raise GateFailure(f"frontmatter line {n} is not `key: value`: {line.strip()!r}")
@@ -206,10 +239,12 @@ def parse_frontmatter(text: str) -> Tuple[Dict[str, object], str]:
             raise GateFailure(f"frontmatter key {key!r} appears twice (line {n})")
         if raw == "":
             meta[key] = ""
+        elif raw[0] in ">|" and re.fullmatch(r"[>|][+-]?", raw):
+            block, meta[key] = raw[0], ""
         elif raw.startswith("["):
             if not raw.endswith("]"):
                 raise GateFailure(f"frontmatter line {n}: unclosed list")
-            meta[key] = [_scalar(x) for x in raw[1:-1].split(",") if x.strip()]
+            meta[key] = _split_list(raw[1:-1])
         else:
             meta[key] = _scalar(raw)
     return meta, "\n".join(lines[end + 1 :])
@@ -218,8 +253,9 @@ def parse_frontmatter(text: str) -> Tuple[Dict[str, object], str]:
 def _scalar(raw: str) -> str:
     raw = raw.strip()
     if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in "\"'":
-        return raw[1:-1]
-    return raw
+        inner = raw[1:-1]
+        return inner.replace("''", "'") if raw[0] == "'" else inner.replace('\\"', '"')
+    return re.sub(r"\s+#.*$", "", raw)  # an unquoted value ends at ` #`, as in YAML
 
 
 def read_doc(p: Path) -> Tuple[Dict[str, object], str]:
@@ -310,6 +346,35 @@ def set_story_field(d: Path, key: str, value: str) -> None:
     else:
         lines.insert(end, new)
     f.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+# Which status may follow which. `approved` is reachable only through `tr approve`, which has
+# just run the plan gate; `building` needs the approval to be intact; `done` needs dev-done.
+TRANSITIONS: Dict[str, Tuple[str, ...]] = {
+    "draft": ("planning",),
+    "planning": ("planning",),
+    "approved": ("building", "planning"),
+    "building": ("done", "planning"),
+    "done": ("building", "planning"),
+}
+
+
+def transition(d: Path, new: str, run: Optional[Runner] = None) -> None:
+    """Move a story to `new` or refuse. The only way a status changes besides approve()."""
+    if new not in STORY_STATUSES:
+        raise GateFailure(f"status must be one of {', '.join(STORY_STATUSES)}")
+    cur = str(story_meta(d).get("status") or "draft")
+    if new == cur:
+        return
+    if new == "approved":
+        raise GateFailure("status approved is set only by `tr approve`, which runs the plan gate")
+    if new not in TRANSITIONS.get(cur, ()):
+        raise GateFailure(f"status cannot go {cur} -> {new}; from {cur}: {', '.join(TRANSITIONS.get(cur, ())) or 'nowhere'}")
+    if new == "building":
+        gate_approval(d)
+    if new == "done":
+        gate_dev_done(d, story_epic(d), run or bd_runner)
+    set_story_field(d, "status", new)
 
 
 def story_epic(d: Path) -> str:
@@ -466,6 +531,9 @@ def approve(d: Path, by: str) -> Path:
 
 _FINDING_HEAD = re.compile(r"^##\s+(F\d+)\s+(BLOCKER|MAJOR|MINOR)\b[ \t]*(.*)$")
 _DISPOSITION = re.compile(r"^Disposition:[ \t]*(.*)$")
+_EVIDENCE = re.compile(r"^Evidence:[ \t]*(.*)$")
+_LABEL = re.compile(r"^(Failure|Change|Evidence|Disposition):")
+_PATH_CITE = re.compile(r"(?<![\w/.-])(\.?/?(?:[\w.-]+/)+[\w.-]+\.[A-Za-z]\w{0,7})(?::\d+(?:-\d+)?)?(?![\w/])")
 _ATTACKS_HEAD = re.compile(r"^##\s+Attacks tried\s*$", re.IGNORECASE)
 MIN_ATTACKS = 5
 MIN_ACCEPT_CHARS = 10
@@ -475,25 +543,79 @@ MIN_REJECT_CHARS = 20
 def parse_findings(text: str) -> List[Dict[str, str]]:
     out: List[Dict[str, str]] = []
     cur: Optional[Dict[str, str]] = None
-    in_disp = False
+    in_disp = in_ev = False
     for line in text.splitlines():
         head = _FINDING_HEAD.match(line)
         if head:
-            cur = {"id": head.group(1), "severity": head.group(2), "title": head.group(3).strip(" |"), "disposition": ""}
+            cur = {
+                "id": head.group(1),
+                "severity": head.group(2),
+                "title": head.group(3).strip(" |"),
+                "disposition": "",
+                "evidence": "",
+            }
             out.append(cur)
-            in_disp = False
+            in_disp = in_ev = False
             continue
         if line.startswith("## "):
-            cur, in_disp = None, False
+            cur, in_disp, in_ev = None, False, False
             continue
         if cur is None:
             continue
         disp = _DISPOSITION.match(line)
+        ev = _EVIDENCE.match(line)
         if disp:
-            in_disp = True
+            in_disp, in_ev = True, False
             cur["disposition"] = disp.group(1).strip()
+        elif ev:
+            in_disp, in_ev = False, True
+            cur["evidence"] = ev.group(1).strip()
+        elif _LABEL.match(line):
+            in_disp = in_ev = False
         elif in_disp and line.strip():
             cur["disposition"] = (cur["disposition"] + " " + line.strip()).strip()
+        elif in_ev and line.strip():
+            cur["evidence"] = (cur["evidence"] + " " + line.strip()).strip()
+    return out
+
+
+def cited_paths(text: str) -> List[str]:
+    """File paths a finding cites: a/b.ext, optionally :line or #section. URLs are not paths."""
+    out: List[str] = []
+    for m in _PATH_CITE.finditer(text):
+        before = text[: m.start()]
+        if re.search(r"[A-Za-z][A-Za-z0-9+.-]*://\S*$", before):
+            continue
+        out.append(m.group(1))
+    return out
+
+
+def _citation_bases(d: Path) -> List[Path]:
+    repos = d.parent.parent / "repos"
+    bases = [d, d.parent.parent]
+    if repos.is_dir():
+        bases += [repos] + sorted(p for p in repos.iterdir() if p.is_dir())
+    return bases
+
+
+def citation_problems(d: Path, kind: str, findings: Sequence[Dict[str, str]]) -> List[str]:
+    """A finding that cites a file must cite one that exists.
+
+    Paths are looked up in the work item, the project and every repo under repos/. When the
+    project has no repos checked out, only paths into the work item itself can be checked.
+    """
+    repos = d.parent.parent / "repos"
+    have_repos = repos.is_dir() and any(p.is_dir() for p in repos.iterdir())
+    bases = _citation_bases(d)
+    out: List[str] = []
+    for f in findings:
+        where = f["title"].split("|", 1)[0]
+        for path in cited_paths(where + " " + f.get("evidence", "")):
+            local = path.split("/", 1)[0] in ITEM_DIRS or path.startswith(("./planning", "./specs", "./wiki"))
+            if not have_repos and not local:
+                continue
+            if not any((b / path).exists() for b in bases):
+                out.append(f"{kind} {f['id']} cites {path}, which does not exist (item, project or any repos/ checkout)")
     return out
 
 
@@ -533,6 +655,7 @@ def review_problems(d: Path, kind: str) -> List[str]:
         return problems
     if not findings:
         return [f"{kind}: `verdict: findings` but no `## F<n> <BLOCKER|MAJOR|MINOR> | where | what` entry"]
+    problems += citation_problems(d, kind, findings)
     asked = set(question_ids(d))
     for f in findings:
         disp, tag = f["disposition"], f["id"]
@@ -713,6 +836,17 @@ def gate_questions(d: Path) -> None:
 
 
 def gate_approval(d: Path) -> None:
+    """Pass only for an intact approval. A story whose plan changed after approval drops to planning."""
+    try:
+        _check_approval(d)
+    except GateFailure as exc:
+        if "changed after the approval" in str(exc) and story_meta(d).get("status") == "approved":
+            set_story_field(d, "status", "planning")
+            raise GateFailure(f"{exc}; status reset to planning") from exc
+        raise
+
+
+def _check_approval(d: Path) -> None:
     gate_questions(d)
     p = planning_file(d, "approval.md")
     if not p.is_file():
@@ -731,6 +865,65 @@ def gate_approval(d: Path) -> None:
         raise GateFailure("grapes.md changed after the approval: re-approve the current plan")
     if recorded("specs-sha256") != sha256_specs(d):
         raise GateFailure("specs/ changed after the approval: re-approve the current plan")
+
+
+# --------------------------------------------------------------------------- migration (v2 -> v3 layout)
+
+
+def _legacy_field(text: str, label: str) -> str:
+    m = re.search(rf"^-\s*{label}:[ \t]*(.*?)[ \t]*$", text, re.MULTILINE | re.IGNORECASE)
+    value = m.group(1) if m else ""
+    return "" if value.startswith("(") else value
+
+
+def migrate_legacy(old: Path, root: Path, project: Optional[str], run: bool = True) -> List[str]:
+    """Move v2 stories (`<old>/<KEY>/{story,questions,grapes,approval}.md`) into the work-item layout.
+
+    Carries the epic id, external id, questions and grapes. Drops `approval.md`: it hashed only
+    grapes.md, so it cannot satisfy the new approval (which also pins specs/). Every migrated story
+    is left in `planning` and must pass `gate plan` and be re-approved. Never overwrites.
+    """
+    if not old.is_dir():
+        raise GateFailure(f"{old}: not a directory")
+    notes: List[str] = []
+    for src in sorted(p for p in old.iterdir() if p.is_dir() and (p / "story.md").is_file()):
+        key = src.name
+        _check_id("story", key)
+        proj = resolve_project(root, project)
+        dest = root / proj / "work-items" / key
+        if dest.exists():
+            notes.append(f"{key}: SKIPPED, {dest} already exists")
+            continue
+        text = (src / "story.md").read_text(encoding="utf-8")
+        title_m = re.match(r"#\s*\S+\s+(.*)", text)
+        if not run:
+            notes.append(f"{key}: would migrate to {dest}")
+            continue
+        d = init_story(root, key, title_m.group(1).strip() if title_m else key, proj)
+        epic, ext = _legacy_field(text, "Beads epic"), _legacy_field(text, "External id")
+        if epic:
+            set_story_field(d, "beads_epic", epic)
+        if ext:
+            set_story_field(d, "external_id", ext)
+        set_story_field(d, "status", "planning")
+        body = text.split("\n", 1)[1] if "\n" in text else ""
+        body = re.sub(r"^-\s*(Beads epic|External id):.*\n?", "", body, flags=re.MULTILINE | re.IGNORECASE)
+        head = (d / STORY_FILE).read_text(encoding="utf-8").split("---", 2)
+        (d / STORY_FILE).write_text(f"---{head[1]}---\n\n# {key} {title_m.group(1).strip() if title_m else key}\n{body}", encoding="utf-8")
+        for name, kind in (("questions.md", "questions"), ("grapes.md", "grapes")):
+            f = src / name
+            if f.is_file():
+                (d / "planning" / name).write_text(
+                    f"---\nkind: {kind}\nstory: {key}\nstatus: draft\n---\n\n" + f.read_text(encoding="utf-8"), encoding="utf-8"
+                )
+        dropped = " (approval.md dropped: re-approve)" if (src / "approval.md").is_file() else ""
+        notes.append(
+            f"{key}: migrated to {d}{dropped}. Still to do: add AC ids to story.md, write specs/spec.md "
+            f"with a Covers column, add `- Spec:` to each grape, then `tr gate plan {key}` and `tr approve {key}`"
+        )
+    if not notes:
+        notes.append(f"no v2 stories (a directory holding story.md) under {old}")
+    return notes
 
 
 # --------------------------------------------------------------------------- tracker (beads)
@@ -907,6 +1100,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("key")
     s.add_argument("value")
 
+    s = sub.add_parser("migrate", help="move v2 stories (<dir>/<KEY>/story.md ...) into the work-item layout")
+    s.add_argument("old", help="the old stories directory (v2 TR_STORIES)")
+    s.add_argument("--dry-run", action="store_true")
+
     s = sub.add_parser("index", help="JSON of every project, repo and work item, from frontmatter alone")
     s.add_argument("story", nargs="?")
 
@@ -963,12 +1160,17 @@ def run(argv: Optional[Sequence[str]] = None, bd: Runner = bd_runner) -> int:
 
         if args.cmd == "init":
             print(init_story(root, args.story, args.title, args.project, args.repo))
+        elif args.cmd == "migrate":
+            print("\n".join(migrate_legacy(Path(args.old), root, args.project, run=not args.dry_run)))
         elif args.cmd == "epic":
             print(story_epic(item()))
         elif args.cmd == "path":
             print(path_of(item(), args.part).resolve())
         elif args.cmd == "set":
-            set_story_field(item(), args.key, args.value)
+            if args.key == "status":
+                transition(item(), args.value, bd)
+            else:
+                set_story_field(item(), args.key, args.value)
         elif args.cmd == "index":
             print(json.dumps(build_index(root, args.project, args.story), indent=2, default=str))
         elif args.cmd == "lint":

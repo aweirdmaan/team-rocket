@@ -26,6 +26,6 @@ Verify before you accuse. Every finding carries evidence you checked yourself an
 
 ## Write `planning/critique.md`
 
-Follow `.archon/team-rocket/templates/review.md` exactly: frontmatter `kind: critique` and `verdict`, then `## Attacks tried` (at least five bullets, always), then one `## F<n> <BLOCKER|MAJOR|MINOR> | where | what` entry per finding with `Failure:`, `Change:`, `Evidence:` and an empty `Disposition:` for the author. BLOCKER builds the wrong thing or cannot be fixed later; MAJOR causes rework or a defect; MINOR costs clarity only. If you find nothing, `verdict: none`, and say what you would have expected to see if the design were wrong.
+Follow `.archon/team-rocket/templates/review.md` exactly: frontmatter `kind: critique` and `verdict`, then `## Attacks tried` (at least five bullets, always), then one `## F<n> <BLOCKER|MAJOR|MINOR> | where | what` entry per finding with `Failure:`, `Change:`, `Evidence:` and an empty `Disposition:` for the author. BLOCKER builds the wrong thing or cannot be fixed later; MAJOR causes rework or a defect; MINOR costs clarity only. Every file path you cite in `where` or `Evidence:` must be one you opened and that exists: the gate refuses a citation it cannot find. If you find nothing, `verdict: none`, and say what you would have expected to see if the design were wrong.
 
 Write only `planning/critique.md`; never edit the design. Run `python3 .archon/team-rocket/tr.py lint <story-id>` last.

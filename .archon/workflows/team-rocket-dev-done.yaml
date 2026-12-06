@@ -14,3 +14,8 @@ nodes:
   - id: dev-done-gate
     depends_on: [dev-done]
     bash: "head -1 \"$ARTIFACTS_DIR/dev-done-verdict\" | grep -qx PASS || { cat \"$ARTIFACTS_DIR/dev-done-verdict\" >&2; exit 1; }"
+
+  # done is set by the tool, which re-runs the dev-done gate, never by the agent.
+  - id: mark-done
+    depends_on: [dev-done-gate]
+    bash: "python3 .archon/team-rocket/tr.py set \"$(head -1 \"$ARTIFACTS_DIR/story-id\")\" status done"

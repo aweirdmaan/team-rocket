@@ -479,6 +479,169 @@ class ApprovalTests(StoryCase):
             tr.gate_approval(self.d)
 
 
+class StatusMachineTests(StoryCase):
+    def setUp(self):
+        super().setUp()
+        self.valid_plan()
+
+    def status(self):
+        return tr.story_meta(self.d)["status"]
+
+    def test_approved_is_only_reachable_through_approve(self):
+        with self.assertRaisesRegex(tr.GateFailure, "only by `tr approve`"):
+            tr.transition(self.d, "approved")
+        tr.approve(self.d, "amaan")
+        self.assertEqual(self.status(), "approved")
+
+    def test_an_illegal_jump_is_refused_and_names_the_legal_moves(self):
+        with self.assertRaisesRegex(tr.GateFailure, "planning -> done"):
+            tr.transition(self.d, "done")
+        with self.assertRaisesRegex(tr.GateFailure, "status must be one of"):
+            tr.transition(self.d, "shipped")
+
+    def test_building_needs_an_intact_approval(self):
+        tr.approve(self.d, "amaan")
+        tr.transition(self.d, "building")
+        self.assertEqual(self.status(), "building")
+        tr.transition(self.d, "building")  # idempotent: a re-run of implement is fine
+
+    def test_done_needs_the_dev_done_gate_and_building_first(self):
+        tr.approve(self.d, "amaan")
+        tr.transition(self.d, "building")
+        with self.assertRaisesRegex(tr.GateFailure, "not closed|owed|open"):
+            tr.transition(self.d, "done", fake_bd([task("g-1", "open")], {"g-1"}))
+        tr.transition(self.d, "done", fake_bd([task("g-1", "closed")], set()))
+        self.assertEqual(self.status(), "done")
+
+    def test_a_plan_edited_after_approval_drops_the_story_back_to_planning(self):
+        tr.approve(self.d, "amaan")
+        spec = self.d / "specs" / "spec.md"
+        spec.write_text(spec.read_text() + "| S3 | late | AC1 | t |\n", encoding="utf-8")
+        with self.assertRaisesRegex(tr.GateFailure, "status reset to planning"):
+            tr.gate_approval(self.d)
+        self.assertEqual(self.status(), "planning")
+        with self.assertRaisesRegex(tr.GateFailure, "planning -> building|changed|awaiting"):
+            tr.transition(self.d, "building")
+
+    def test_the_cli_routes_status_through_the_machine(self):
+        self.assertEqual(tr.run(["--root", str(self.root), "--project", "acme", "set", "PROJ-1", "status", "done"]), 1)
+        self.assertEqual(self.status(), "planning")
+
+
+class MigrationTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.old = Path(self.tmp.name) / "old"
+        self.root = Path(self.tmp.name) / "new"
+        a = self.old / "ABC-1"
+        a.mkdir(parents=True)
+        (a / "story.md").write_text(
+            "# ABC-1 Login page\n\n- Beads epic: bd-77\n- External id: ABC-1\n\n## WHY\n\nbecause\n", encoding="utf-8"
+        )
+        (a / "questions.md").write_text("## Q1 why?\n> Answer: because\n", encoding="utf-8")
+        (a / "grapes.md").write_text("## G1 t\n- do it\n", encoding="utf-8")
+        (a / "approval.md").write_text("APPROVED\ngrapes-sha256: x\n", encoding="utf-8")
+        (self.old / "ABC-2").mkdir()
+        (self.old / "ABC-2" / "story.md").write_text("# ABC-2 Two\n", encoding="utf-8")
+
+    def test_a_v2_story_keeps_its_epic_questions_and_grapes_in_the_new_layout(self):
+        notes = tr.migrate_legacy(self.old, self.root, "acme")
+        d = self.root / "acme" / "work-items" / "ABC-1"
+        meta = tr.story_meta(d)
+        self.assertEqual((meta["beads_epic"], meta["external_id"], meta["status"], meta["title"]), ("bd-77", "ABC-1", "planning", "Login page"))
+        self.assertEqual(tr.story_epic(d), "bd-77")
+        self.assertIn("because", (d / "story.md").read_text(encoding="utf-8"))
+        self.assertEqual(tr.unanswered(d), [])
+        self.assertIn("## G1 t", (d / "planning" / "grapes.md").read_text(encoding="utf-8"))
+        self.assertEqual(tr.lint_item(d), [])
+        self.assertTrue(any("approval.md dropped" in n for n in notes))
+
+    def test_the_old_approval_is_not_carried_so_the_story_must_be_reapproved(self):
+        tr.migrate_legacy(self.old, self.root, "acme")
+        d = self.root / "acme" / "work-items" / "ABC-1"
+        self.assertFalse((d / "planning" / "approval.md").exists())
+        with self.assertRaises(tr.GateFailure):
+            tr.gate_approval(d)
+
+    def test_a_rerun_skips_what_is_already_there_and_a_dry_run_writes_nothing(self):
+        dry = tr.migrate_legacy(self.old, self.root, "acme", run=False)
+        self.assertTrue(all("would migrate" in n for n in dry))
+        self.assertFalse(self.root.exists())
+        tr.migrate_legacy(self.old, self.root, "acme")
+        again = tr.migrate_legacy(self.old, self.root, "acme")
+        self.assertTrue(all("SKIPPED" in n for n in again))
+
+    def test_a_directory_with_no_stories_says_so(self):
+        empty = Path(self.tmp.name) / "empty"
+        empty.mkdir()
+        self.assertIn("no v2 stories", tr.migrate_legacy(empty, self.root, "acme")[0])
+
+
+class CitationTests(StoryCase):
+    def review_citing(self, where, evidence):
+        self.review(
+            "critique",
+            "findings",
+            "## Attacks tried\n\n- a\n\n"
+            f"## F1 MAJOR | {where} | the limit is off by one\n"
+            f"Failure: a 10001-row export passes\nChange: use >\nEvidence: {evidence}\n"
+            "Disposition: ACCEPTED: changed the limit to refuse 10001 rows\n",
+        )
+
+    def test_a_citation_of_a_file_that_does_not_exist_is_refused(self):
+        self.review_citing("specs/spec.md#S2", "planning/nowhere.md:12")
+        with self.assertRaisesRegex(tr.GateFailure, r"cites planning/nowhere\.md, which does not exist"):
+            tr.gate_review(self.d, "critique")
+
+    def test_citations_of_files_in_the_work_item_pass(self):
+        self.write("planning/discovery.md", "---\nkind: discovery\nstory: PROJ-1\nstatus: final\n---\nx\n")
+        self.review_citing("planning/discovery.md#Findings", "specs/spec.md:3")
+        self.write("specs/spec.md", "---\nkind: spec\nstory: PROJ-1\nstatus: final\n---\nx\n")
+        tr.gate_review(self.d, "critique")
+
+    def test_repo_paths_are_checked_once_a_repo_is_checked_out(self):
+        self.review_citing("src/billing/totals.py:40", "src/billing/totals.py:40")
+        tr.gate_review(self.d, "critique")  # nothing under repos/: a repo path cannot be checked yet
+        repo = self.d.parent.parent / "repos" / "api"
+        (repo / "src" / "billing").mkdir(parents=True)
+        with self.assertRaisesRegex(tr.GateFailure, "cites src/billing/totals.py"):
+            tr.gate_review(self.d, "critique")
+        (repo / "src" / "billing" / "totals.py").write_text("x = 1\n", encoding="utf-8")
+        tr.gate_review(self.d, "critique")
+
+    def test_urls_and_version_numbers_are_not_paths(self):
+        self.assertEqual(tr.cited_paths("see https://docs.example.com/a/b.html and v1.2/x and e.g. foo"), [])
+        self.assertEqual(tr.cited_paths("src/a.py:10-20 and ./web/b.ts#x"), ["src/a.py", "./web/b.ts"])
+
+
+class ReaderToleranceTests(unittest.TestCase):
+    """Real wiki exports: colons and hashes in values, block scalars, nested maps, quoted lists."""
+
+    def meta(self, front):
+        return tr.parse_frontmatter("---\n" + front + "---\nbody")[0]
+
+    def test_colons_hashes_and_urls_survive_in_unquoted_values(self):
+        m = self.meta("title: Auth: how login works\nsource: https://a.b/c?x=1#frag\nnote: fine # trailing comment\n")
+        self.assertEqual((m["title"], m["source"], m["note"]), ("Auth: how login works", "https://a.b/c?x=1#frag", "fine"))
+
+    def test_folded_and_literal_block_scalars(self):
+        m = self.meta("summary: >\n  long text\n  continues\nraw: |\n  line1\n  line2\nafter: x\n")
+        self.assertEqual((m["summary"], m["raw"], m["after"]), ("long text continues", "line1\nline2", "x"))
+
+    def test_a_nested_map_is_kept_as_text_instead_of_failing_the_page(self):
+        m = self.meta("title: A\nspace:\n  key: ENG\n  name: Eng\nafter: 1\n")
+        self.assertEqual((m["space"], m["after"]), ("key: ENG\nname: Eng", "1"))
+
+    def test_quoted_list_items_may_hold_commas_and_escapes(self):
+        m = self.meta("tags: [\"a, b\", c]\nsummary: 'it''s fine'\n")
+        self.assertEqual((m["tags"], m["summary"]), (["a, b", "c"], "it's fine"))
+
+    def test_crlf_and_a_byte_order_mark_are_accepted(self):
+        meta, body = tr.parse_frontmatter("\ufeff---\r\ntitle: A\r\n---\r\nbody")
+        self.assertEqual((meta["title"], body), ("A", "body"))
+
+
 class LoopStatusTests(unittest.TestCase):
     def status(self, tasks, ready):
         return tr.loop_status("e", fake_bd(tasks, ready))

@@ -19,9 +19,14 @@ nodes:
     depends_on: [approval]
     bash: "head -1 \"$ARTIFACTS_DIR/approve-verdict\" | grep -qx PASS || { cat \"$ARTIFACTS_DIR/approve-verdict\" >&2; exit 1; }"
 
+  # The status follows the approval: building only from an intact approval.
+  - id: start-building
+    depends_on: [approval-gate]
+    bash: "python3 .archon/team-rocket/tr.py set \"$(head -1 \"$ARTIFACTS_DIR/story-id\")\" status building"
+
   - id: handover
     command: team-rocket-handover
-    depends_on: [approval-gate]
+    depends_on: [start-building]
     model: large
     context: fresh
 

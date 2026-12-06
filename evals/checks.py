@@ -7,6 +7,7 @@ starts-with, and the review checks verdict, attacks-min, findings-min, findings-
 finding-matches, dispositions-empty, blocker-not-rejected (see _TEXT_CHECKS).
 """
 import importlib.util
+import os
 import re
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -113,9 +114,26 @@ def case_fixture(case: dict) -> str:
     return str(v.get("fixture_prefix", "")) + body
 
 
-def select(cases: List[dict], split: Optional[str] = None, step: Optional[str] = None) -> List[dict]:
+def holdout_open() -> bool:
+    return os.environ.get("TR_HOLDOUT") == "1"
+
+
+def guard_split(split: Optional[str]) -> Optional[str]:
+    """The split a run may read. Tuning runs see `dev`; holdout is sealed behind TR_HOLDOUT=1.
+
+    A prompt tuned against the cases that judge it only learns those cases, so the holdout is
+    read by the weekly judged run (which sets TR_HOLDOUT=1) and by a human who says so."""
     if split is not None and split not in SPLITS:
         raise ValueError(f"split must be one of {SPLITS}")
+    if split in (None, "holdout") and not holdout_open():
+        if split == "holdout":
+            raise ValueError("the holdout split is sealed: set TR_HOLDOUT=1 to read it (and do not tune on what it shows)")
+        return "dev"
+    return split
+
+
+def select(cases: List[dict], split: Optional[str] = None, step: Optional[str] = None) -> List[dict]:
+    split = guard_split(split)
     return [c for c in cases if split in (None, c["split"]) and step in (None, c["vars"]["step"])]
 
 

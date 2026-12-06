@@ -23,9 +23,14 @@ export ANTHROPIC_API_KEY=...
 .venv/bin/inspect view
 ```
 
-`tasks.py@agents` uses Inspect's `local` sandbox: the model's shell commands run directly on this machine in
-a temporary working directory. That is a scratch directory, not isolation. Run it in CI or a container, not
-on a machine holding anything you cannot afford to lose.
+`tasks.py@agents` runs the model's shell commands in a container (`sandbox/compose.yaml`: no network, no
+capabilities, bounded memory and processes, nothing of the host mounted). It needs Docker with the compose
+plugin. `-T sandbox=local` runs them on this machine instead and refuses unless `TR_ALLOW_LOCAL_SANDBOX=1`;
+a temporary directory is not isolation.
+
+The holdout split is sealed: a run without `-T split=` reads `dev` only, and `-T split=holdout` (or
+`TR_HOLDOUT=1` for everything) is refused unless `TR_HOLDOUT=1` is set. The weekly judged workflow sets it.
+`tests/test_eval_checks.py` also fails if a holdout fixture's text appears in `core/steps/`.
 
 There is no default model. Give the judge its own with `--model-role grader=...`; by default the model
 under test grades.

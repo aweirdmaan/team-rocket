@@ -36,10 +36,29 @@ interface; the KiroCrew app and the Claude Code plugin follow.
   blocked work parks instead of looping.
 - `team-rocket-prove`, `team-rocket-review`, `team-rocket-dev-done` workflows;
   Jira read, comment and transition through one adapter (`tr.py jira`).
-- promptfoo evals: shared deterministic gate cases and LLM-judged step cases.
+- Evals on Inspect AI: deterministic gate cases (no model), step cases with a
+  `good` and a `bad` output each, a judge-calibration task, a prompt-ablation
+  check, epochs, a dev/holdout split (the holdout is sealed), a baseline with
+  tolerance and a token budget, and agent-level outcome evals scored by `tr.py`
+  in a network-less container.
+- `tr migrate <old-dir> --project <p>`: moves v2 stories (`<dir>/<KEY>/story.md`
+  ...) into the work-item layout, keeping epic, external id, questions and
+  grapes. The v2 approval is dropped (it did not cover `specs/`): re-approve.
+- Review citations are checked: a finding that cites a file that does not exist
+  (in the work item, the project or any `repos/` checkout) fails its gate.
+- The story status is a state machine: `approved` only through `tr approve`,
+  `building` only from an intact approval, `done` only when the dev-done gate
+  passes; editing the plan after approval drops the story back to `planning`.
+  The implement and dev-done workflows set `building` and `done` themselves.
+- Frontmatter reader accepts folded/literal block scalars, quoted list items with
+  commas, `''` escapes and trailing ` # comments`, and keeps a nested map as text,
+  so a Confluence export with extra metadata still loads.
 - `scripts/build_archon.py`; `make validate` fails if `.archon/` drifted.
 
 ### Changed
+- BREAKING: the story layout. `TR_STORIES` is gone; `--root` / `TR_PROJECTS` is
+  the projects root and stories live under `<project>/work-items/<KEY>/`. Run
+  `tr migrate` on an existing v2 stories directory.
 - `.archon/` is generated from `core/` and `interfaces/archon/`.
 - The v2 `harvest`, `ideate`, `plan` and `confirm-plan` steps are replaced by
   `review-collect`/`review-apply`, `gather`..`grapes`, and `approval`/`handover`.

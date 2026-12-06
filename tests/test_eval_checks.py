@@ -1,8 +1,10 @@
 """Pins the model-free half of the evals (evals/checks.py). Needs PyYAML, no model."""
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "evals"))
@@ -39,12 +41,34 @@ class CaseTests(unittest.TestCase):
 
     def test_dev_and_holdout_are_both_populated_and_every_step_with_two_cases_is_split(self):
         cases = checks.load_cases()
-        dev, hold = checks.select(cases, "dev"), checks.select(cases, "holdout")
+        with mock.patch.dict(os.environ, {"TR_HOLDOUT": "1"}):
+            dev, hold = checks.select(cases, "dev"), checks.select(cases, "holdout")
         self.assertTrue(dev and hold)
         self.assertEqual(len(dev) + len(hold), len(cases))
         self.assertEqual(checks.select(cases, step="challenge")[0]["vars"]["step"], "challenge")
         with self.assertRaises(ValueError):
             checks.select(cases, "tune")
+
+    def test_no_holdout_case_input_is_copied_into_a_step_prompt(self):
+        """A prompt that quotes the case that judges it has been tuned on it, not improved."""
+        steps = "\n".join(p.read_text(encoding="utf-8") for p in (ROOT / "core" / "steps").glob("*.md"))
+        with mock.patch.dict(os.environ, {"TR_HOLDOUT": "1"}):
+            hold = checks.select(checks.load_cases(), "holdout")
+        for case in hold:
+            fixture = checks.case_fixture(case)
+            lines = {ln.strip() for ln in fixture.splitlines() if len(ln.strip()) >= 40}
+            leaked = sorted(ln for ln in lines if ln in steps)
+            with self.subTest(case=case["id"]):
+                self.assertEqual(leaked, [], "holdout fixture text appears in core/steps")
+
+    def test_the_holdout_is_sealed_unless_asked_for(self):
+        cases = checks.load_cases()
+        with mock.patch.dict(os.environ, {"TR_HOLDOUT": ""}):
+            self.assertEqual({c["split"] for c in checks.select(cases)}, {"dev"})
+            with self.assertRaisesRegex(ValueError, "sealed"):
+                checks.select(cases, "holdout")
+        with mock.patch.dict(os.environ, {"TR_HOLDOUT": "1"}):
+            self.assertEqual({c["split"] for c in checks.select(cases)}, {"dev", "holdout"})
 
     def test_the_long_fixture_is_realistically_sized_and_prefixed(self):
         case = next(c for c in checks.load_cases() if c["id"] == "challenge-finds-buried-contradiction")

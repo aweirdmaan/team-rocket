@@ -1,0 +1,16 @@
+# The sandbox the `agents` eval runs model-written shell commands in.
+# No network, no capabilities, bounded memory and processes. Nothing of the host is mounted:
+# Inspect copies the seeded work item in and reads the result back out.
+services:
+  default:
+    image: python:3.12-slim
+    init: true
+    command: tail -f /dev/null
+    working_dir: /workspace
+    network_mode: none
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    pids_limit: 256
+    tmpfs:
+      - /workspace:exec,size=64m

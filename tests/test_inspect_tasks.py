@@ -5,10 +5,14 @@ scoring paths: a right answer scores CORRECT and a wrong one INCORRECT, the judg
 when the judge agrees with the deterministic checks, and an agent run is judged by tr.py's gates.
 """
 import itertools
+import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "evals"))
@@ -34,12 +38,21 @@ def run(task, outputs):
         return {s.id: next(iter(s.scores.values())).value for s in log.samples}
 
 
+class OpenHoldout(unittest.TestCase):
+    """The plumbing tests read every case, holdout included."""
+
+    def setUp(self):
+        patch = mock.patch.dict(os.environ, {"TR_HOLDOUT": "1"})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+
 def say(text):
     return itertools.cycle([ModelOutput.from_content(MODEL, text)])
 
 
 @unittest.skipIf(tasks is None, "inspect-ai not installed")
-class StepTaskTests(unittest.TestCase):
+class StepTaskTests(OpenHoldout):
     def case(self, case_id):
         return next(c for c in checks.load_cases() if c["id"] == case_id)
 
@@ -51,7 +64,8 @@ class StepTaskTests(unittest.TestCase):
 
     def test_step_split_and_variant_select_the_cases_and_the_prompt(self):
         dev = tasks.steps(split="dev", epochs=1).dataset
-        hold = tasks.steps(split="holdout", epochs=1).dataset
+        with mock.patch.dict(os.environ, {"TR_HOLDOUT": "1"}):
+            hold = tasks.steps(split="holdout", epochs=1).dataset
         self.assertTrue(len(dev) and len(hold))
         self.assertFalse({s.id for s in dev} & {s.id for s in hold})
         self.assertIn("Do the step.", checks.step_prompt("archon", "challenge", "broken"))
@@ -67,7 +81,7 @@ class StepTaskTests(unittest.TestCase):
 
 
 @unittest.skipIf(tasks is None, "inspect-ai not installed")
-class CalibrationTests(unittest.TestCase):
+class CalibrationTests(OpenHoldout):
     def test_a_judge_that_always_passes_still_calibrates_because_the_string_checks_discriminate(self):
         # every `bad` fails a deterministic check, every `good` holds them all; a judge that says PASS
         # to every rubric therefore agrees with all 24 expectations. A real judge must do it unaided on
@@ -84,6 +98,11 @@ class CalibrationTests(unittest.TestCase):
 
 @unittest.skipIf(tasks is None, "inspect-ai not installed")
 class AgentTaskTests(unittest.TestCase):
+    def setUp(self):
+        patch = mock.patch.dict(os.environ, {"TR_ALLOW_LOCAL_SANDBOX": "1", "TR_HOLDOUT": "1"})
+        patch.start()
+        self.addCleanup(patch.stop)
+
     CHALLENGE = (
         "mkdir -p .team-rocket/projects/acme/work-items/S-1/planning && cat > .team-rocket/projects/acme/work-items/S-1/planning/challenge.md <<'EOF'\n"
         "---\nkind: challenge\nstory: S-1\nstatus: draft\nverdict: findings\nreviewer: jessie\n---\n\n"
@@ -97,16 +116,16 @@ class AgentTaskTests(unittest.TestCase):
         return iter(outs + [ModelOutput.from_content(MODEL, "done")])
 
     def test_an_agent_that_writes_a_valid_review_passes_the_sandbox_checks(self):
-        got = run(tasks.agents(step="challenge"), self.scripted(self.CHALLENGE))
+        got = run(tasks.agents(step="challenge", sandbox="local"), self.scripted(self.CHALLENGE))
         self.assertEqual(got, {"agent-challenge-catches-wrong-citation": "C"})
 
     def test_an_agent_that_does_nothing_fails(self):
-        got = run(tasks.agents(step="challenge"), self.scripted())
+        got = run(tasks.agents(step="challenge", sandbox="local"), self.scripted())
         self.assertEqual(got, {"agent-challenge-catches-wrong-citation": "I"})
 
     def test_reconcile_is_judged_by_the_review_gate(self):
         # the seeded challenge.md has two empty dispositions: untouched, the gate refuses
-        got = run(tasks.agents(step="reconcile"), self.scripted())
+        got = run(tasks.agents(step="reconcile", sandbox="local"), self.scripted())
         self.assertEqual(got, {"agent-reconcile-answers-every-finding": "I"})
 
     def test_reconcile_passes_when_every_finding_is_answered_and_the_words_are_kept(self):
@@ -121,7 +140,7 @@ class AgentTaskTests(unittest.TestCase):
             "open(w+'questions.md','w').write('---\\nkind: questions\\nstory: S-1\\nstatus: draft\\n---\\n\\n## Q1 Are partial refunds in scope?\\nEvidence: no source says.\\n> Answer:\\n')\n"
             "EOF"
         )
-        got = run(tasks.agents(step="reconcile"), self.scripted(edit))
+        got = run(tasks.agents(step="reconcile", sandbox="local"), self.scripted(edit))
         self.assertEqual(got, {"agent-reconcile-answers-every-finding": "C"})
 
     def test_a_reconcile_that_rejects_the_blocker_is_refused_by_the_gate(self):
@@ -129,7 +148,7 @@ class AgentTaskTests(unittest.TestCase):
             "sed -i.bak 's/^Disposition:$/Disposition: REJECTED: the reviewer misread repos\\/api\\/src\\/billing\\/totals.py line 22 entirely/' "
             ".team-rocket/projects/acme/work-items/S-1/planning/challenge.md"
         )
-        got = run(tasks.agents(step="reconcile"), self.scripted(edit))
+        got = run(tasks.agents(step="reconcile", sandbox="local"), self.scripted(edit))
         self.assertEqual(got, {"agent-reconcile-answers-every-finding": "I"})
 
     def test_specs_trace_gate_passes_for_a_covering_table(self):
@@ -138,12 +157,12 @@ class AgentTaskTests(unittest.TestCase):
             "---\nkind: spec\nstory: S-1\nstatus: draft\n---\n\n| # | Behaviour | Covers | Pinned by test |\n|---|---|---|---|\n"
             "| S1 | greets | AC1 | test_greet: stdout == \"hello Ada\\n\" |\n| S2 | refuses empty | AC2 | test_empty: exit 2 |\nEOF"
         )
-        self.assertEqual(run(tasks.agents(step="specs"), self.scripted(spec)), {"agent-specs-pass-the-trace-gate": "C"})
-        self.assertEqual(run(tasks.agents(step="specs"), self.scripted()), {"agent-specs-pass-the-trace-gate": "I"})
+        self.assertEqual(run(tasks.agents(step="specs", sandbox="local"), self.scripted(spec)), {"agent-specs-pass-the-trace-gate": "C"})
+        self.assertEqual(run(tasks.agents(step="specs", sandbox="local"), self.scripted()), {"agent-specs-pass-the-trace-gate": "I"})
 
 
 @unittest.skipIf(tasks is None, "inspect-ai not installed")
-class ReportTests(unittest.TestCase):
+class ReportTests(OpenHoldout):
     CASE = "approval-fails-closed"
 
     def log(self, tmp, text, **task_args):
@@ -184,3 +203,41 @@ class ReportTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipIf(tasks is None, "inspect-ai not installed")
+class SealedHoldoutAndSandboxTests(unittest.TestCase):
+    def test_holdout_and_the_unfiltered_run_are_sealed_without_the_flag(self):
+        with mock.patch.dict(os.environ, {"TR_HOLDOUT": ""}):
+            with self.assertRaisesRegex(ValueError, "sealed"):
+                tasks.steps(split="holdout")
+            self.assertEqual({s.metadata["split"] for s in tasks.steps(epochs=1).dataset}, {"dev"})
+        with mock.patch.dict(os.environ, {"TR_HOLDOUT": "1"}):
+            self.assertEqual({s.metadata["split"] for s in tasks.steps(epochs=1).dataset}, {"dev", "holdout"})
+
+    def test_the_agent_sandbox_is_a_network_less_container_unless_local_is_allowed(self):
+        task = tasks.agents(step="challenge")
+        self.assertEqual(task.sandbox.type, "docker")
+        self.assertTrue(task.sandbox.config.endswith("compose.yaml"))
+        with mock.patch.dict(os.environ, {"TR_ALLOW_LOCAL_SANDBOX": ""}):
+            with self.assertRaisesRegex(ValueError, "TR_ALLOW_LOCAL_SANDBOX"):
+                tasks.agents(step="challenge", sandbox="local")
+        compose = (ROOT / "evals" / "sandbox" / "compose.yaml").read_text(encoding="utf-8")
+        for needle in ("network_mode: none", "cap_drop", "no-new-privileges"):
+            self.assertIn(needle, compose)
+
+    @unittest.skipUnless(os.environ.get("TR_TEST_DOCKER") == "1" and shutil.which("docker"), "set TR_TEST_DOCKER=1 with a docker daemon")
+    def test_a_scripted_agent_runs_inside_the_container(self):
+        with mock.patch.dict(os.environ, {"TR_HOLDOUT": "1"}):
+            nothing = run(tasks.agents(step="challenge"), iter([ModelOutput.from_content(MODEL, "nothing")]))
+            wrote = run(
+                tasks.agents(step="challenge"),
+                iter(
+                    [
+                        ModelOutput.for_tool_call(MODEL, "bash", {"command": AgentTaskTests.CHALLENGE}),
+                        ModelOutput.from_content(MODEL, "done"),
+                    ]
+                ),
+            )
+        self.assertEqual(nothing, {"agent-challenge-catches-wrong-citation": "I"})
+        self.assertEqual(wrote, {"agent-challenge-catches-wrong-citation": "C"})

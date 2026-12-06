@@ -108,6 +108,25 @@ archon workflow run team-rocket-review "<pr-url>"    # after review comments lan
 archon workflow run team-rocket-dev-done "PROJ-123"
 ```
 
+## Migrating from v2
+
+v2 kept a story in `<TR_STORIES>/<KEY>/{story,questions,grapes,approval}.md`. v3 uses the work-item layout above, and `TR_STORIES` is gone.
+
+```bash
+python3 .archon/team-rocket/tr.py migrate <old-stories-dir> --project <project> --dry-run
+python3 .archon/team-rocket/tr.py migrate <old-stories-dir> --project <project>
+```
+
+Each story keeps its beads epic, external id, questions and grapes and lands in `planning`. The v2 `approval.md` is dropped because it hashed only `grapes.md`: add `AC` ids, a `specs/spec.md` with a Covers column and `- Spec:` lines on the grapes, then `tr gate plan <KEY>` and `tr approve <KEY>`.
+
+## Story status
+
+`draft -> planning -> approved -> building -> done`, moved only by the tool: `tr approve` sets `approved` (after the plan gate), `tr set <KEY> status building` needs an intact approval, `done` needs the dev-done gate. Editing `grapes.md` or `specs/` after approval makes the next `gate approval` drop the story back to `planning`. The workflows do these steps; agents never hand-edit `status`.
+
+## Reviewer independence
+
+`challenge` and `critique` run in a fresh context, so they never see the author's reasoning. They share the author's model by default, so their blind spots correlate. For independent ones set `provider:` and `model:` on the `challenge` and `critique` nodes of `.archon/workflows/team-rocket-plan.yaml` (Archon accepts both per node) to a different model than the author nodes use. A `large` tier moved with `archon ai tier set` moves both, which is why the override is per node. Edit `interfaces/archon/workflows/` and regenerate, or edit your installed copy.
+
 ## How the team learns
 
 `retro` records what the plan got wrong. `review` quotes every human review comment as a subtask and files recurring themes as proposals to change `opinions.md`, `failure-modes.md` or a step. Proposals are reviewed by a human before they land.

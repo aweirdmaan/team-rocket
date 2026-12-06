@@ -25,6 +25,7 @@ discriminate.py proves a case fails against a prompt with its instructions remov
 
 The deterministic gate cases need no model and live in tests/test_gate_cases.py.
 """
+import os
 import sys
 from pathlib import Path
 from typing import List, Optional, Tuple
@@ -229,8 +230,26 @@ def agent_outcome():
 
 
 @task
-def agents(interface: str = "archon", step: Optional[str] = None, split: Optional[str] = None, epochs: int = 1) -> Task:
-    """Each step run with real tools against a seeded work item; judged by tr.py, not by a model."""
+def agents(
+    interface: str = "archon",
+    step: Optional[str] = None,
+    split: Optional[str] = None,
+    epochs: int = 1,
+    sandbox: str = "docker",
+) -> Task:
+    """Each step run with real tools against a seeded work item; judged by tr.py, not by a model.
+
+    The model's shell commands run in a network-less container (evals/sandbox/compose.yaml).
+    `-T sandbox=local` runs them on this machine instead and needs TR_ALLOW_LOCAL_SANDBOX=1."""
+    split = checks.guard_split(split)
+    if sandbox == "local":
+        if os.environ.get("TR_ALLOW_LOCAL_SANDBOX") != "1":
+            raise ValueError("sandbox=local runs model-written commands on this machine: set TR_ALLOW_LOCAL_SANDBOX=1 to allow it")
+        spec = "local"
+    elif sandbox == "docker":
+        spec = ("docker", str(Path(__file__).parent / "sandbox" / "compose.yaml"))
+    else:
+        raise ValueError("sandbox must be docker or local")
     cases = [c for c in checks.load_agent_cases() if split in (None, c["split"]) and step in (None, c["step"])]
     if not cases:
         raise ValueError(f"no agent cases for step={step!r} split={split!r}")
@@ -252,7 +271,7 @@ def agents(interface: str = "archon", step: Optional[str] = None, split: Optiona
         dataset=MemoryDataset(samples, name=f"team-rocket-agents-{interface}"),
         solver=run_agent(interface),
         scorer=agent_outcome(),
-        sandbox="local",
+        sandbox=spec,
         message_limit=60,
         epochs=Epochs(epochs, "mean"),
     )

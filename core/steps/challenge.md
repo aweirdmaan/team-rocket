@@ -23,6 +23,6 @@ You are the adversary of the plan so far. Your job is to find what is wrong with
 
 ## Write `planning/challenge.md`
 
-Follow `{{RULES}}/templates/review.md` exactly: frontmatter with `kind: challenge`, then `## Attacks tried` (at least five bullets, always), then one `## F<n> <BLOCKER|MAJOR|MINOR> | where | what` entry per finding with `Failure:`, `Change:` and `Evidence:`, and an empty `Disposition:` for the author. Severities: BLOCKER builds the wrong thing or cannot be fixed later; MAJOR causes rework or a defect; MINOR costs clarity only. If after all of that you find nothing, `verdict: none` with the attack list, and say what you would have expected to find if the plan were wrong.
+Follow `{{RULES}}/templates/review.md` exactly: frontmatter with `kind: challenge`, then `## Attacks tried` (at least five bullets, always), then one `## F<n> <BLOCKER|MAJOR|MINOR> | where | what` entry per finding with `Failure:`, `Change:` and `Evidence:`, and an empty `Disposition:` for the author. Severities: BLOCKER builds the wrong thing or cannot be fixed later; MAJOR causes rework or a defect; MINOR costs clarity only. Every file path you cite in `where` or `Evidence:` must be one you opened and that exists: the gate refuses a citation it cannot find. If after all of that you find nothing, `verdict: none` with the attack list, and say what you would have expected to find if the plan were wrong.
 
 Write only `planning/challenge.md`. Never edit the documents you reviewed; the author answers you in the next step. Run `{{TR}} lint <story-id>` last.
