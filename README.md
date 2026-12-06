@@ -96,6 +96,7 @@ A grape is a task one implement iteration finishes: one logical change, 1 to 3 s
 3. Write the absolute path of your beads database into `.archon/team-rocket/beads-dir` (see `beads-dir.example`).
 4. For Jira set `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN`.
 5. Check: `archon doctor`, then `archon validate workflows`.
+6. Archon writes `.archon/artifacts/` and `.archon/logs/` into the project when a workflow runs, and the work items live in `.team-rocket/`. Decide what to commit: the work items are the audit trail, the Archon run files are not (this repo's `.gitignore` lists all three).
 
 ## Run
 
