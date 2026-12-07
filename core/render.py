@@ -28,6 +28,7 @@ HOSTS: Dict[str, Dict[str, str]] = {
             "```bash\n[ -f .archon/team-rocket/beads-dir ] && "
             "export BEADS_DIR=$(cat .archon/team-rocket/beads-dir)\n```"
         ),
+        "GRAPE_REVIEW": "sh .archon/team-rocket/grape-review.sh",
         "LOOP_DONE": "<promise>ALL_TASKS_COMPLETE</promise>",
         "MEMORY": "`bd remember` for cross-cutting insights",
         "PROPOSAL": "a beads issue.",

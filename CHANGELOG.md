@@ -68,6 +68,10 @@ interface; the KiroCrew app and the Claude Code plugin follow.
 - `planning/verify.md`: verification uses the review format. A fix names its commit, the reviewer confirms or
   reopens each answer (`Confirmation:`), the author never does. `file:line` citations are checked against the
   file's length in every review.
+- Three amigos: after the grapes, `amigo-product`, `amigo-dev` and `amigo-test` each read the whole plan through
+  one lens on `@reviewer`; the author answers them; `tr gate plan` needs all three.
+- Per-grape review: before a grape closes, an independent `@verifier` process (`grape-review.sh`) reviews just
+  that grape's commits against its spec rows. `tr gate grape-review` and `tr gate build` enforce it.
 - `@verifier` alias (claude/opus) runs `verify` and `confirm`; a test fails if it resolves to the model that wrote
   the code (`implement`, `fix`).
 - `tr gate dev-done` also refuses a review subtask closed without an `APPROVED` comment.

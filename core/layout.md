@@ -12,6 +12,7 @@ Where everything lives, so any harness (and any agent) can find it without being
       planning/                  the agents' discussion and the human's input
         discovery.md  scope.md  challenge.md  design.md  critique.md
         questions.md  grapes.md  approval.md  verify.md
+        amigo-product.md  amigo-dev.md  amigo-test.md  grape-<task>.md
       specs/*.md                 generated: behaviours and the tests that pin them
 ```
 
@@ -58,7 +59,20 @@ what you opened, never what you expect to be there.
 `tr gate review <KEY> challenge|critique` reads the dispositions; `tr gate plan <KEY>` runs
 every machine check on the plan, and `tr approve` refuses until it passes.
 
+## Three amigos
+
+After `grapes.md`, three fresh-context reviewers on `@reviewer` read the whole plan, each through one lens, in
+parallel: `amigo-product.md` (does building this deliver the WHY, not just the wording of the criteria),
+`amigo-dev.md` (can each grape be built as written: seams exist, order compiles, nothing hidden) and
+`amigo-test.md` (would each spec row's test fail on a plausible wrong build). They use the review format; the
+author answers every finding; `tr gate plan` refuses until all three are answered and the trace still holds.
+
 ## After the plan: the build is checked by code too
+
+Each grape is reviewed before it may close: the implement loop runs `grape-review.sh` (a separate `claude -p`
+process on the `@verifier` model), which writes `planning/grape-<task>.md` in the verify format. The loop answers
+the findings, the verifier confirms, and `tr gate grape-review <KEY> <task>` must pass before `bd close`. `tr gate
+build` refuses any closed grape with no passing review, so a wrong approach is found at grape 1, not after grape 4.
 
 `planning/verify.md` is the same review format applied to the diff, with two differences. `ACCEPTED`
 names the fixing commit (`ACCEPTED: fixed in <sha> (what changed)`), and the reviewer answers each

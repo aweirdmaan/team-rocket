@@ -56,10 +56,13 @@ ITEM_DIRS = ("wiki", "planning", "specs")
 STORY_STATUSES = ("draft", "planning", "approved", "building", "done")
 DOC_STATUSES = ("draft", "final")
 WIKI_SOURCES = ("confluence", "jira", "github", "file", "web", "other")
-PLAN_REVIEWS = ("challenge", "critique")
-REVIEWS = PLAN_REVIEWS + ("verify",)  # verify reviews the diff after the build, not the plan
+AMIGOS = ("amigo-product", "amigo-dev", "amigo-test")  # three fresh readings of the finished plan
+PLAN_REVIEWS = ("challenge", "critique") + AMIGOS
+# verify reviews the whole diff after the build; grape-<task>.md reviews one grape's commits inside the loop.
+REVIEWS = PLAN_REVIEWS + ("verify",)
+BUILD_REVIEWS = ("verify", "grape-review")  # reviews of code: fixes name a commit, the reviewer confirms
 # kind of each planning file, by name; any other planning/*.md must still declare a known kind.
-PLANNING_KINDS = ("discovery", "scope", "challenge", "design", "critique", "questions", "grapes", "verify", "note")
+PLANNING_KINDS = ("discovery", "scope", "challenge", "design", "critique", "questions", "grapes", "verify", "grape-review", "note") + AMIGOS
 SCHEMAS: Dict[str, dict] = {
     "story": {"required": ("id", "title", "project", "status"), "enums": {"status": STORY_STATUSES}},
     "wiki": {"required": ("title", "source", "summary"), "enums": {"source": WIKI_SOURCES}},
@@ -309,7 +312,7 @@ def lint_item(d: Path) -> List[str]:
 
         def planning_extra(meta: Dict[str, object], want: Optional[str] = want, name: str = p.stem) -> List[str]:
             bad = [f"`kind: {meta.get('kind')}` does not match the file name"] if want and meta.get("kind") not in (want, None, "") else []
-            if name in REVIEWS and meta.get("verdict") not in REVIEW_VERDICTS:
+            if (name in REVIEWS or name.startswith("grape-")) and meta.get("verdict") not in REVIEW_VERDICTS:
                 bad.append(f"review needs `verdict: findings` or `verdict: none`, got {meta.get('verdict')!r}")
             return bad
 
@@ -666,10 +669,12 @@ def attacks_tried(text: str) -> int:
     return count
 
 
-def review_problems(d: Path, kind: str) -> List[str]:
-    p = planning_file(d, f"{kind}.md")
+def review_problems(d: Path, kind: str, stem: Optional[str] = None) -> List[str]:
+    """Problems with planning/<stem>.md (stem defaults to the kind; a grape review is grape-<task>.md)."""
+    name = stem or kind
+    p = planning_file(d, f"{name}.md")
     if not p.is_file():
-        return [f"planning/{kind}.md is missing: the {kind} step has not run"]
+        return [f"planning/{name}.md is missing: the {name} step has not run"]
     try:
         meta, body = read_doc(p)
     except GateFailure as exc:
@@ -678,19 +683,19 @@ def review_problems(d: Path, kind: str) -> List[str]:
     findings = parse_findings(body)
     problems: List[str] = []
     if verdict not in REVIEW_VERDICTS:
-        return [f"planning/{kind}.md: frontmatter needs `verdict: findings` or `verdict: none`"]
+        return [f"planning/{name}.md: frontmatter needs `verdict: findings` or `verdict: none`"]
     if verdict == "none":
         if findings:
-            problems.append(f"{kind}: `verdict: none` but {len(findings)} findings are listed")
+            problems.append(f"{name}: `verdict: none` but {len(findings)} findings are listed")
         if attacks_tried(body) < MIN_ATTACKS:
             problems.append(
-                f"{kind}: an empty review must list at least {MIN_ATTACKS} bullets under `## Attacks tried`: "
+                f"{name}: an empty review must list at least {MIN_ATTACKS} bullets under `## Attacks tried`: "
                 "silence is not approval"
             )
         return problems
     if not findings:
-        return [f"{kind}: `verdict: findings` but no `## F<n> <BLOCKER|MAJOR|MINOR> | where | what` entry"]
-    problems += citation_problems(d, kind, findings)
+        return [f"{name}: `verdict: findings` but no `## F<n> <BLOCKER|MAJOR|MINOR> | where | what` entry"]
+    problems += citation_problems(d, name, findings)
     asked = set(question_ids(d))
     for f in findings:
         disp, tag = f["disposition"], f["id"]
@@ -699,26 +704,26 @@ def review_problems(d: Path, kind: str) -> List[str]:
         if verb == "ACCEPTED" and len(rest) >= MIN_ACCEPT_CHARS:
             continue
         if verb == "REJECTED" and f["severity"] == "BLOCKER":
-            problems.append(f"{kind} {tag} is a BLOCKER: ACCEPT it or ESCALATED to a question; it cannot be rejected")
+            problems.append(f"{name} {tag} is a BLOCKER: ACCEPT it or ESCALATED to a question; it cannot be rejected")
         elif verb == "REJECTED" and len(rest) >= MIN_REJECT_CHARS:
             continue
         elif verb == "ESCALATED":
             ref = rest.split()[0].strip(".,;") if rest else ""
             if ref not in asked:
-                problems.append(f"{kind} {tag} is ESCALATED to {ref or '(nothing)'}, which is not in planning/questions.md")
+                problems.append(f"{name} {tag} is ESCALATED to {ref or '(nothing)'}, which is not in planning/questions.md")
         elif not disp:
-            problems.append(f"{kind} {tag} ({f['severity']}) has no Disposition")
+            problems.append(f"{name} {tag} ({f['severity']}) has no Disposition")
         else:
             problems.append(
-                f"{kind} {tag} Disposition {disp!r} must be ACCEPTED: <{MIN_ACCEPT_CHARS}+ chars what changed>, "
+                f"{name} {tag} Disposition {disp!r} must be ACCEPTED: <{MIN_ACCEPT_CHARS}+ chars what changed>, "
                 f"REJECTED: <{MIN_REJECT_CHARS}+ chars of evidence>, or ESCALATED: Q<n>"
             )
-    if kind == "verify":
-        problems += fix_commit_problems(d, findings) + confirmation_problems(findings)
+    if kind in BUILD_REVIEWS:
+        problems += fix_commit_problems(d, findings, name) + confirmation_problems(findings, name)
     return problems
 
 
-def fix_commit_problems(d: Path, findings: Sequence[Dict[str, str]]) -> List[str]:
+def fix_commit_problems(d: Path, findings: Sequence[Dict[str, str]], name: str = "verify") -> List[str]:
     """A fixed finding names the commit that fixed it, and that commit exists in a checked-out repo."""
     repos = [p for p in sorted((d.parent.parent / "repos").glob("*")) if (p / ".git").exists()] if (d.parent.parent / "repos").is_dir() else []
     out: List[str] = []
@@ -728,13 +733,13 @@ def fix_commit_problems(d: Path, findings: Sequence[Dict[str, str]]) -> List[str
             continue
         shas = _SHA.findall(rest)
         if not shas:
-            out.append(f"verify {f['id']} is ACCEPTED without the fixing commit: name its sha")
+            out.append(f"{name} {f['id']} is ACCEPTED without the fixing commit: name its sha")
         elif repos and not any(_git_ok(r, "cat-file", "-e", sha + "^{commit}") for r in repos for sha in shas):
-            out.append(f"verify {f['id']} names commit {shas[0]}, which is in no repos/ checkout")
+            out.append(f"{name} {f['id']} names commit {shas[0]}, which is in no repos/ checkout")
     return out
 
 
-def confirmation_problems(findings: Sequence[Dict[str, str]]) -> List[str]:
+def confirmation_problems(findings: Sequence[Dict[str, str]], name: str = "verify") -> List[str]:
     """The reviewer, never the author, confirms each answer: HOLDS for a fix, CONCEDED for a rejection."""
     out: List[str] = []
     for f in findings:
@@ -745,11 +750,11 @@ def confirmation_problems(findings: Sequence[Dict[str, str]]) -> List[str]:
         word, rest = word.strip().upper(), rest.strip()
         want = "HOLDS" if verb == "ACCEPTED" else "CONCEDED"
         if not f["confirmation"]:
-            out.append(f"verify {f['id']} has no Confirmation: the reviewer has not re-checked the {'fix' if verb == 'ACCEPTED' else 'rejection'}")
+            out.append(f"{name} {f['id']} has no Confirmation: the reviewer has not re-checked the {'fix' if verb == 'ACCEPTED' else 'rejection'}")
         elif word == "REOPEN":
-            out.append(f"verify {f['id']} is reopened by the reviewer: {rest or '(no reason)'}")
+            out.append(f"{name} {f['id']} is reopened by the reviewer: {rest or '(no reason)'}")
         elif word != want or len(rest) < MIN_REJECT_CHARS:
-            out.append(f"verify {f['id']} Confirmation must be {want}: <{MIN_REJECT_CHARS}+ chars of what was re-run and seen> or REOPEN: <why>")
+            out.append(f"{name} {f['id']} Confirmation must be {want}: <{MIN_REJECT_CHARS}+ chars of what was re-run and seen> or REOPEN: <why>")
     return out
 
 
@@ -757,6 +762,17 @@ def gate_review(d: Path, kind: str) -> None:
     if kind not in REVIEWS:
         raise GateFailure(f"unknown review {kind!r}; one of {', '.join(REVIEWS)}")
     problems = review_problems(d, kind)
+    if problems:
+        raise GateFailure("; ".join(problems))
+
+
+def grape_stem(task_id: str) -> str:
+    return "grape-" + _check_id("task id", task_id)
+
+
+def gate_grape_review(d: Path, task_id: str) -> None:
+    """One grape's commits were reviewed by the verifier and every answer confirmed, before it counts as closed."""
+    problems = review_problems(d, "grape-review", grape_stem(task_id))
     if problems:
         raise GateFailure("; ".join(problems))
 
@@ -1154,6 +1170,8 @@ def build_problems(d: Path, epic: str, repo: Path, base: Optional[str], run: Run
             problems.append(f"{t.get('id')} was closed without evidence (close reason under {MIN_CLOSE_REASON} chars)")
     commits = commits_since(repo, base or default_base(repo))
     grapes = [t for t in tasks if not is_review(t)]
+    for t in grapes:
+        problems += [f"{t.get('id')}: {m}" for m in review_problems(d, "grape-review", grape_stem(str(t.get("id"))))]
     if grapes and not commits:
         problems.append("tasks are closed but there are no commits on this branch")
     for c in commits:
@@ -1384,6 +1402,9 @@ def build_parser() -> argparse.ArgumentParser:
         if name == "build":
             x.add_argument("--repo", default=".", help="the repo checkout the work was committed in")
             x.add_argument("--base", help="the ref the work branched from (default: the default branch)")
+    x = gs.add_parser("grape-review", help="one grape's commits were reviewed and every answer confirmed")
+    x.add_argument("story")
+    x.add_argument("task")
     x = gs.add_parser("cites", help="every file a document names exists in the repo")
     x.add_argument("story")
     x.add_argument("file")
@@ -1458,6 +1479,8 @@ def run(argv: Optional[Sequence[str]] = None, bd: Runner = bd_runner) -> int:
                 gate_handover(d, args.epic, bd)
             elif args.gate == "build":
                 gate_build(d, args.epic, Path(args.repo), args.base, bd)
+            elif args.gate == "grape-review":
+                gate_grape_review(d, args.task)
             elif args.gate == "cites":
                 gate_cites(Path(args.file), Path(args.repo))
             else:

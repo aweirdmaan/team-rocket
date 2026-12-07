@@ -58,8 +58,8 @@ class StoryCase(unittest.TestCase):
 
     def valid_plan(self):
         self.story_md()
-        self.review("challenge")
-        self.review("critique")
+        for kind in tr.PLAN_REVIEWS:
+            self.review(kind)
         self.write(
             "specs/spec.md",
             "---\nkind: spec\nstory: PROJ-1\nstatus: final\n---\n\n"
@@ -807,6 +807,10 @@ class BuildGateTests(StoryCase):
         git(self.repo, "commit", "-q", "-m", "base")
         git(self.repo, "checkout", "-q", "-b", "work")
 
+    def reviewed(self, *ids):
+        for i in ids:
+            self.review(f"grape-{i}", "none")
+
     def commit(self, message, lines=3, name="f.txt"):
         (self.repo / name).write_text("line\n" * lines, encoding="utf-8")
         git(self.repo, "add", "-A")
@@ -815,7 +819,9 @@ class BuildGateTests(StoryCase):
     def closed(self, id, reason="added the writer, test_csv green (3 passed)", labels=()):
         return dict(task(id, "closed", labels), close_reason=reason)
 
-    def gate(self, tasks):
+    def gate(self, tasks, reviewed=True):
+        if reviewed:
+            self.reviewed(*[t["id"] for t in tasks if "review" not in t.get("labels", [])])
         tr.gate_build(self.d, "e", self.repo, "main", fake_bd(tasks, []))
 
     def test_passes_when_every_task_is_closed_with_evidence_and_traced_to_a_commit(self):
@@ -833,6 +839,11 @@ class BuildGateTests(StoryCase):
         self.commit("PROJ-1 write csv\n\nTask: kiro-1")
         with self.assertRaisesRegex(tr.GateFailure, "kiro-1 was closed without evidence"):
             self.gate([self.closed("kiro-1", reason="done")])
+
+    def test_a_closed_grape_nobody_reviewed_fails(self):
+        self.commit("PROJ-1 write csv\n\nTask: kiro-1")
+        with self.assertRaisesRegex(tr.GateFailure, "kiro-1: planning/grape-kiro-1.md is missing"):
+            self.gate([self.closed("kiro-1")], reviewed=False)
 
     def test_closed_tasks_and_no_commits_fails(self):
         with self.assertRaisesRegex(tr.GateFailure, "no commits on this branch"):
@@ -856,6 +867,36 @@ class BuildGateTests(StoryCase):
         with self.assertRaisesRegex(tr.GateFailure, "no commit carries task id kiro-2"):
             self.gate([self.closed("kiro-1"), self.closed("kiro-2")])
         self.gate([self.closed("kiro-1"), self.closed("kiro-3", labels=["review"])])
+
+
+class AmigosAndGrapeReviewTests(StoryCase):
+    def test_the_plan_gate_needs_all_three_amigos(self):
+        self.valid_plan()
+        tr.gate_plan(self.d)
+        (self.d / "planning" / "amigo-test.md").unlink()
+        with self.assertRaisesRegex(tr.GateFailure, "amigo-test.md is missing"):
+            tr.gate_plan(self.d)
+
+    def test_an_amigo_finding_needs_its_disposition_like_any_review(self):
+        self.valid_plan()
+        self.review("amigo-dev", "findings", "## Attacks tried\n\n- a\n\n## F1 MAJOR | planning/grapes.md#G1 | G1 needs a schema change no grape makes\nFailure: x\nChange: y\nEvidence: planning/grapes.md\nDisposition:\n")
+        with self.assertRaisesRegex(tr.GateFailure, "amigo-dev F1 .* has no Disposition"):
+            tr.gate_plan(self.d)
+
+    def test_a_grape_review_is_per_task_and_confirmed_by_the_reviewer(self):
+        self.write("grape-kiro-1.4.md", "---\nkind: grape-review\nstory: PROJ-1\nstatus: final\nverdict: findings\n---\n\n## Attacks tried\n\n- a\n\n"
+                   "## F1 MAJOR | planning/grapes.md#G1 | the limit is off by one\nFailure: 10001 passes\nChange: use >\nEvidence: planning/grapes.md\n"
+                   "Disposition: ACCEPTED: fixed in abcdef1 (limit now >)\n")
+        with self.assertRaisesRegex(tr.GateFailure, "grape-kiro-1.4 F1 has no Confirmation"):
+            tr.gate_grape_review(self.d, "kiro-1.4")
+        with self.assertRaisesRegex(tr.GateFailure, "missing"):
+            tr.gate_grape_review(self.d, "kiro-1.5")
+
+    def test_a_closed_grape_without_a_review_fails_the_build_gate(self):
+        with self.assertRaises(tr.GateFailure):
+            tr.gate_grape_review(self.d, "kiro-9")
+        with self.assertRaisesRegex(tr.GateFailure, "invalid task id"):
+            tr.gate_grape_review(self.d, "../x")
 
 
 class HandoverGateTests(StoryCase):

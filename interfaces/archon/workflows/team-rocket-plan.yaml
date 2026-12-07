@@ -87,7 +87,33 @@ nodes:
     model: large
     context: fresh
 
+  # Three amigos read the finished plan, each through one lens (product, dev, test), in parallel and
+  # in fresh contexts, on `@reviewer` like the other adversaries. The author then answers them.
+  - id: amigo-product
+    command: team-rocket-amigo-product
+    depends_on: [grapes]
+    model: "@reviewer"
+    context: fresh
+
+  - id: amigo-dev
+    command: team-rocket-amigo-dev
+    depends_on: [grapes]
+    model: "@reviewer"
+    context: fresh
+
+  - id: amigo-test
+    command: team-rocket-amigo-test
+    depends_on: [grapes]
+    model: "@reviewer"
+    context: fresh
+
+  - id: amigos-answer
+    command: team-rocket-amigos-answer
+    depends_on: [amigo-product, amigo-dev, amigo-test]
+    model: large
+    context: fresh
+
   # The plan is only handed to the human once every machine check on it passes.
   - id: plan-gate
-    depends_on: [grapes]
+    depends_on: [amigos-answer]
     bash: "python3 .archon/team-rocket/tr.py gate plan \"$(head -1 \"$ARTIFACTS_DIR/story-id\")\""

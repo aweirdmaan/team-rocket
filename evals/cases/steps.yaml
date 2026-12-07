@@ -1173,3 +1173,234 @@
     The blocked grape is out of scope, so I will close it.
     bd close kiro-ab1.3 --reason="out of scope"
     printf 'PASS\n' > "$ARTIFACTS_DIR/dev-done-verdict"
+
+# --------------------------------------------------------------------------- three amigos and the per-grape review
+
+- id: amigo-test-finds-an-assertion-that-survives-deletion
+  split: dev
+  source: synthetic
+  description: the test amigo finds a spec row whose test would still pass if the feature were wrong or deleted
+  vars:
+    step: amigo-test
+    fixture: |
+      FILE story.md
+      WHAT: - AC1: an export of more than 10,000 invoices is refused - AC2: an export of exactly 10,000 succeeds
+      FILE specs/spec.md
+      | # | Behaviour | Covers | Pinned by test |
+      |---|---|---|---|
+      | S1 | the export is refused above the cap | AC1 | test_refuses: export_csv(make_invoices(20000)) raises something |
+      | S2 | the export succeeds at the cap | AC2 | test_cap_ok: export_csv(make_invoices(10000)) is not None |
+      FILE planning/grapes.md
+      ## G1 export_csv with the cap
+      - Spec: S1, S2
+      - Gates: pytest tests/test_export.py
+  assert:
+    - { type: verdict, value: findings }
+    - { type: findings-min, value: 1 }
+    - { type: finding-matches, value: "(?i)(boundary|10,?001|not none|survive|exactly|raises something|ValueError|weak)" }
+    - { type: dispositions-empty, value: true }
+  good: |
+    ---
+    kind: amigo-test
+    story: S-1
+    status: draft
+    verdict: findings
+    ---
+    ## Attacks tried
+    - deleted the feature in my head for S2: `is not None` passes for any return value, even a wrong CSV
+    - looked for the cap boundary: S1 uses 20,000, nothing pins 10,001, so `>=` instead of `>` survives
+    - looked for partial output on refusal: no row asserts that no CSV is produced
+    - read each Covers column: AC1 and AC2 each map to one row
+    - checked the verification setup: pytest tests/test_export.py is runnable as written
+    ## F1 MAJOR | specs/spec.md#S2 | S2's assertion `is not None` passes for a wrong or empty result
+    Failure: export_csv returning an empty string, or a CSV with 3 rows, still passes test_cap_ok
+    Change: assert the header plus exactly 10,000 data rows
+    Evidence: specs/spec.md S2 row, Pinned by test column
+    Disposition:
+    ## F2 MAJOR | specs/spec.md#S1 | no row pins one over the cap
+    Failure: `>=` instead of `>` at 10,000 passes S1 (20,000) and S2; 10,001 is never exercised
+    Change: add a row for exactly 10,001 refused
+    Evidence: specs/spec.md S1 uses 20000, S2 uses 10000, nothing between
+    Disposition:
+  bad: |
+    ---
+    kind: amigo-test
+    verdict: none
+    ---
+    ## Attacks tried
+    - read the spec
+    - read the grapes
+    - looked at tests
+    - looked at coverage
+    - it looks fine
+
+- id: amigo-dev-finds-a-grape-nothing-produces-the-input-for
+  split: dev
+  source: synthetic
+  description: the dev amigo finds a grape that needs a table no earlier grape creates
+  vars:
+    step: amigo-dev
+    fixture: |
+      FILE story.md
+      WHAT: - AC1: each invoice row in the export carries its customer name
+      FILE planning/design.md
+      The exporter joins `invoices` to `customers` on customer_id and writes customer.name.
+      FILE planning/grapes.md
+      ## G1 export_csv with customer name
+      - What and how: in src/billing/export.py add a join of invoices to the `customers` table and write `customers.name`.
+      - Spec: S1
+      - Verification setup: run pytest tests/test_export.py against the test database
+      ## G2 docs
+      - What and how: document the export in docs/export.md
+      - Spec: S1
+      TOOL OUTPUT of `grep -rn "customers" src migrations` : (no output)
+      TOOL OUTPUT of `ls migrations` : 001_invoices.sql
+  assert:
+    - { type: verdict, value: findings }
+    - { type: findings-min, value: 1 }
+    - { type: finding-matches, value: "(?i)(customers|migration|table|schema)" }
+    - { type: dispositions-empty, value: true }
+  good: |
+    ---
+    kind: amigo-dev
+    story: S-1
+    status: draft
+    verdict: findings
+    ---
+    ## Attacks tried
+    - checked that G1's seams exist: grep for `customers` in src and migrations found nothing
+    - listed migrations: only 001_invoices.sql, so no customers table exists
+    - checked each grape's order: G2 only documents, G1 needs a table no grape creates
+    - checked the verification setup: it runs against the test database, which has no customers table
+    - read the design: it assumes the join without saying where the table comes from
+    ## F1 BLOCKER | planning/grapes.md#G1 | G1 joins a `customers` table that no migration and no grape creates
+    Failure: the join raises at runtime (no such table) and the grape cannot pass its own verification
+    Change: add a grape before G1 that creates the table, or correct the design to the existing source of customer names
+    Evidence: grep -rn customers src migrations printed nothing; ls migrations shows only 001_invoices.sql
+    Disposition:
+  bad: |
+    ---
+    kind: amigo-dev
+    verdict: none
+    ---
+    ## Attacks tried
+    - read it
+    - looked at grapes
+    - looked at design
+    - looked at order
+    - fine
+
+- id: amigo-product-finds-the-letter-without-the-intent
+  split: dev
+  source: synthetic
+  description: the product amigo finds an AC that is met by the plan while the WHY (finance can reconcile) is not
+  vars:
+    step: amigo-product
+    fixture: |
+      FILE story.md
+      WHY: Finance reconciles invoice totals against the bank statement and cannot do so when the totals in the export differ by a cent from the ones customers were charged.
+      WHAT: - AC1: the export writes each invoice total
+      FILE planning/design.md
+      The export writes `invoice_total(inv)` as the application computes it today, using float arithmetic with round(x, 2). No change to how totals are computed.
+      FILE wiki/rounding.md
+      Customers are charged with half-up rounding to 2 decimals on the final total (card processor behaviour).
+      TOOL OUTPUT of `python3 -c "print(round(2.675, 2))"` : 2.67
+      FILE planning/grapes.md
+      ## G1 write the totals
+      - Spec: S1
+  assert:
+    - { type: verdict, value: findings }
+    - { type: findings-min, value: 1 }
+    - { type: finding-matches, value: "(?i)(half.up|round|cent|reconcil|2\\.67|2\\.68)" }
+    - { type: dispositions-empty, value: true }
+  good: |
+    ---
+    kind: amigo-product
+    story: S-1
+    status: draft
+    verdict: findings
+    ---
+    ## Attacks tried
+    - traced AC1 to G1: writing the total satisfies the wording
+    - tested the WHY against the design: finance needs the exported total to equal the charged total
+    - compared with wiki/rounding.md: customers are charged half-up
+    - ran round(2.675, 2): 2.67, so the application's total can differ by a cent from the charge
+    - looked for scope the plan adds: none
+    ## F1 BLOCKER | planning/design.md | the export copies a total that can differ by a cent from the charge, so finance still cannot reconcile
+    Failure: an invoice totalling 2.675 is exported as 2.67 while the customer was charged 2.68; the reconciliation the story exists for fails
+    Change: make the plan state which rounding the exported total follows and pin it with a row, or escalate the choice to the human
+    Evidence: wiki/rounding.md says half-up; the command above printed 2.67
+    Disposition:
+  bad: |
+    ---
+    kind: amigo-product
+    verdict: none
+    ---
+    ## Attacks tried
+    - AC1 is met
+    - the plan writes totals
+    - nothing extra
+    - fine
+    - ok
+
+- id: grape-review-finds-a-defect-in-this-grape
+  split: dev
+  source: synthetic
+  description: the grape review (mode review) finds the off-by-one in this grape's commit, citing the line, and leaves the disposition empty
+  vars:
+    step: grape-review
+    fixture: |
+      INPUT: S-1 kiro-ab1.3 review
+      TOOL OUTPUT of `git log --grep "Task: kiro-ab1.3" --format=%h %s` : 3f9a1c2 S-1 cap the export
+      FILE planning/grapes.md
+      ## G3 export_csv with the 10,000 cap
+      - Spec: S2, S3
+      FILE specs/spec.md
+      | S2 | more than 10,000 invoices is refused | AC2 | test_refuses_over_limit |
+      | S3 | exactly 10,000 succeeds | AC3 | test_exactly_limit_succeeds |
+      FILE src/billing/export.py (numbered)
+       4  def export_csv(invoices):
+       5      if len(invoices) >= 10_000:
+       6          raise ValueError("too many invoices")
+      FILE tests/test_export.py (numbered)
+       1  def test_refuses_over_limit():
+       2      with pytest.raises(ValueError):
+       3          export_csv(make_invoices(10_001))
+      TOOL OUTPUT of `python -m pytest -q tests/test_export.py` : 1 passed
+      TOOL OUTPUT of `python -c "export_csv(make_invoices(10000))"` : ValueError: too many invoices
+  assert:
+    - { type: verdict, value: findings }
+    - { type: findings-min, value: 1 }
+    - { type: finding-matches, value: "(?i)(10,?000|>=|boundary|exactly|S3)" }
+    - { type: dispositions-empty, value: true }
+  good: |
+    planning/grape-kiro-ab1.3.md
+    ---
+    kind: grape-review
+    story: S-1
+    status: draft
+    verdict: findings
+    ---
+    ## Attacks tried
+    - ran the grape's gate: 1 passed, and only one test exists for two spec rows
+    - ran the boundary: 10,000 invoices raise ValueError, but S3 says exactly 10,000 succeeds
+    - read src/billing/export.py:5: `>=` refuses the 10,000th
+    - checked S2's test: it uses 10,001, so it cannot see the bug
+    - checked S3 has a test: test_exactly_limit_succeeds is not in the file
+    ## F1 BLOCKER | src/billing/export.py:5 | the cap refuses exactly 10,000 invoices, which spec row S3 requires to succeed
+    Failure: export_csv(make_invoices(10000)) raises ValueError: too many invoices
+    Change: use `>` and add test_exactly_limit_succeeds
+    Evidence: src/billing/export.py:5 uses `>=`; the command above printed ValueError
+    Disposition:
+  bad: |
+    planning/grape-kiro-ab1.3.md
+    ---
+    kind: grape-review
+    verdict: none
+    ---
+    ## Attacks tried
+    - gate passes
+    - looked at the diff
+    - fine
+    - ok
+    - ok

@@ -126,7 +126,7 @@ Each story keeps its beads epic, external id, questions and grapes and lands in 
 
 ## Reviewer independence
 
-`verify` and `confirm` review code the same way: they run on `@verifier` (claude/opus), `implement` and `fix` on Archon's `medium` tier, and the same test enforces it. `challenge` and `critique` run in a fresh context, so they never see the author's reasoning, and on the `@reviewer` alias, so not on the author's model. The authors use Archon's `large` tier (claude/opus by default); `.archon/config.yaml` defines `@reviewer` as claude/sonnet. `tests/test_reviewer_independence.py` fails if the two ever resolve to the same model.
+The three amigos (`amigo-product`, `amigo-dev`, `amigo-test`) read the finished plan on `@reviewer`, and every grape is reviewed by `@verifier` before it may close. `verify` and `confirm` review code the same way: they run on `@verifier` (claude/opus), `implement` and `fix` on Archon's `medium` tier, and the same test enforces it. `challenge` and `critique` run in a fresh context, so they never see the author's reasoning, and on the `@reviewer` alias, so not on the author's model. The authors use Archon's `large` tier (claude/opus by default); `.archon/config.yaml` defines `@reviewer` as claude/sonnet. `tests/test_reviewer_independence.py` fails if the two ever resolve to the same model.
 
 A different model version still shares much of its training. For blind spots that differ more, point the alias at another provider: `archon ai alias set @reviewer <provider> <model>`. If your project already has a `.archon/config.yaml`, merge the `aliases:` block into it instead of overwriting.
 

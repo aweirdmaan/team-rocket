@@ -10,7 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TIERS = {"small": "claude/haiku", "medium": "claude/sonnet", "large": "claude/opus"}  # Archon defaults
-REVIEWERS = ("challenge", "critique")
+REVIEWERS = ("challenge", "critique", "amigo-product", "amigo-dev", "amigo-test")
 BUILD_REVIEWERS = ("verify", "confirm")
 BUILD_AUTHORS = ("implement", "fix")  # handover only transcribes the plan into tasks; it writes no code
 

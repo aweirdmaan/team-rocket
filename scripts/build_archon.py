@@ -37,6 +37,7 @@ def build() -> Dict[str, bytes]:
     files["team-rocket/tr.py"] = (ROOT / "core" / "tr" / "tr.py").read_bytes()
     for f in sorted((ROOT / "interfaces" / "archon" / "workflows").glob("*.yaml")):
         files[f"workflows/{f.name}"] = f.read_bytes()
+    files["team-rocket/grape-review.sh"] = (ROOT / "interfaces" / "archon" / "grape-review.sh").read_bytes()
     files["config.yaml"] = (ROOT / "interfaces" / "archon" / "config.yaml").read_bytes()
     return files
 
@@ -69,6 +70,7 @@ def main() -> int:
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(data)
     (OUT / "team-rocket" / "tr.py").chmod(0o755)
+    (OUT / "team-rocket" / "grape-review.sh").chmod(0o755)
     print(f"wrote {len(want)} files to .archon/")
     return 0
 

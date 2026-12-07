@@ -34,6 +34,7 @@ BASE = {
     "planning/grapes.md": doc("grapes", "## G1 writer\n- Spec: S1\n## G2 limit\n- Spec: S2\n"),
     "planning/challenge.md": doc("challenge", "## Attacks tried\n\n" + ATTACKS, "verdict: none\n"),
     "planning/critique.md": doc("critique", "## Attacks tried\n\n" + ATTACKS, "verdict: none\n"),
+    **{f"planning/{k}.md": doc(k, "## Attacks tried\n\n" + ATTACKS, "verdict: none\n") for k in ("amigo-product", "amigo-dev", "amigo-test")},
     "specs/spec.md": doc(
         "spec",
         "| # | Behaviour | Covers | Pinned by test |\n|---|---|---|---|\n"
