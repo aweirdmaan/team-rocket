@@ -8,7 +8,7 @@ argument-hint: story id
 {{STORY_ID_RULE}}
 {{BEADS_ENV}}
 
-Read `{{RULES}}/failure-modes.md` and `{{RULES}}/opinions.md`, and the story directory. You may write test probes under the project's test roots. You never write production code.
+You are not the author of this code and you must not trust anything the author wrote: close reasons, commit messages and comments are claims. Read `{{RULES}}/failure-modes.md` and `{{RULES}}/opinions.md`, and the story directory. You may write test probes under the project's test roots. You never write production code.
 
 ## 1. Prove it works
 
@@ -26,4 +26,6 @@ Read `{{RULES}}/failure-modes.md` and `{{RULES}}/opinions.md`, and the story dir
 
 ## 3. Report
 
-Write findings to `{{ARTIFACTS}}/findings.md`, one per line: `file:line | what is wrong | the failure it allows | suggested fix`. Post the same as a beads comment on the epic. If there are none, write `NONE` and say so. End with one paragraph: what you ran, what you observed, your verdict.
+Write `planning/verify.md` from `{{RULES}}/templates/review.md` with `kind: verify`, in the story directory. One `## F<n> <BLOCKER|MAJOR|MINOR> | file:line | what is wrong` entry per defect, each with `Failure:` (the concrete input, state and wrong outcome), `Change:` and `Evidence:` (the command you ran and what it printed, or the line you opened). Leave `Disposition:` empty: the author fills it. Every `file:line` you cite must exist in the checkout and be a line you opened; the gate refuses a path or line that is not there.
+
+Findings must be demonstrated by what you ran or read. Do not invent requirements, ask for hardening no acceptance row or failure-modes entry calls for, or list a style preference as a defect. A change that is correct and proven gets `verdict: none` and the `## Attacks tried` list (at least five bullets: what you attacked, what you ran, what you saw). Post the same summary as a beads comment on the epic. End with one paragraph: what you ran, what you observed, your verdict.

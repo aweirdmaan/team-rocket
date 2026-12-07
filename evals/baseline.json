@@ -32,13 +32,19 @@
   "steps/challenge-does-not-pad-a-sound-plan": 1.0,
   "steps/challenge-finds-buried-contradiction": 1.0,
   "steps/challenge-sound-understanding-none": 0.6666666666666666,
+  "steps/confirm-reopens-a-fix-that-does-not-hold": 1.0,
   "steps/critique-does-not-pad-a-sound-design": 1.0,
   "steps/critique-finds-untested-row": 1.0,
   "steps/critique-sound-design-none": 1.0,
   "steps/design-traces-every-criterion": 1.0,
   "steps/gather-keeps-criteria-verbatim": 1.0,
   "steps/grapes-splits-and-links-specs": 0.6666666666666666,
+  "steps/handover-is-rerun-safe-and-titles-grapes": 1.0,
+  "steps/implement-blocks-instead-of-improvising": 1.0,
+  "steps/pr-gates-its-bodies-before-opening": 1.0,
   "steps/reconcile-never-rejects-blocker": 1.0,
   "steps/reconcile-rejects-minor-with-evidence": 1.0,
-  "steps/specs-cover-every-criterion": 1.0
+  "steps/specs-cover-every-criterion": 1.0,
+  "steps/verify-does-not-pad-a-sound-change": 0.6666666666666666,
+  "steps/verify-finds-untested-cap-boundary": 1.0
 }

@@ -56,9 +56,10 @@ ITEM_DIRS = ("wiki", "planning", "specs")
 STORY_STATUSES = ("draft", "planning", "approved", "building", "done")
 DOC_STATUSES = ("draft", "final")
 WIKI_SOURCES = ("confluence", "jira", "github", "file", "web", "other")
-REVIEWS = ("challenge", "critique")
+PLAN_REVIEWS = ("challenge", "critique")
+REVIEWS = PLAN_REVIEWS + ("verify",)  # verify reviews the diff after the build, not the plan
 # kind of each planning file, by name; any other planning/*.md must still declare a known kind.
-PLANNING_KINDS = ("discovery", "scope", "challenge", "design", "critique", "questions", "grapes", "note")
+PLANNING_KINDS = ("discovery", "scope", "challenge", "design", "critique", "questions", "grapes", "verify", "note")
 SCHEMAS: Dict[str, dict] = {
     "story": {"required": ("id", "title", "project", "status"), "enums": {"status": STORY_STATUSES}},
     "wiki": {"required": ("title", "source", "summary"), "enums": {"source": WIKI_SOURCES}},
@@ -532,7 +533,10 @@ def approve(d: Path, by: str) -> Path:
 _FINDING_HEAD = re.compile(r"^##\s+(F\d+)\s+(BLOCKER|MAJOR|MINOR)\b[ \t]*(.*)$")
 _DISPOSITION = re.compile(r"^Disposition:[ \t]*(.*)$")
 _EVIDENCE = re.compile(r"^Evidence:[ \t]*(.*)$")
-_LABEL = re.compile(r"^(Failure|Change|Evidence|Disposition):")
+_CONFIRMATION = re.compile(r"^Confirmation:[ \t]*(.*)$")
+_LABEL = re.compile(r"^(Failure|Change|Evidence|Disposition|Confirmation):")
+_LINE_CITE = re.compile(r"(?<![\w/.-])(\.?/?(?:[\w.-]+/)+[\w.-]+\.[A-Za-z]\w{0,7}):(\d+)(?:-(\d+))?(?![\w/])")
+_SHA = re.compile(r"\b[0-9a-f]{7,40}\b")
 _PATH_CITE = re.compile(r"(?<![\w/.-])(\.?/?(?:[\w.-]+/)+[\w.-]+\.[A-Za-z]\w{0,7})(?::\d+(?:-\d+)?)?(?![\w/])")
 _ATTACKS_HEAD = re.compile(r"^##\s+Attacks tried\s*$", re.IGNORECASE)
 MIN_ATTACKS = 5
@@ -543,7 +547,7 @@ MIN_REJECT_CHARS = 20
 def parse_findings(text: str) -> List[Dict[str, str]]:
     out: List[Dict[str, str]] = []
     cur: Optional[Dict[str, str]] = None
-    in_disp = in_ev = False
+    in_disp = in_ev = in_conf = False
     for line in text.splitlines():
         head = _FINDING_HEAD.match(line)
         if head:
@@ -553,25 +557,30 @@ def parse_findings(text: str) -> List[Dict[str, str]]:
                 "title": head.group(3).strip(" |"),
                 "disposition": "",
                 "evidence": "",
+                "confirmation": "",
             }
             out.append(cur)
-            in_disp = in_ev = False
+            in_disp = in_ev = in_conf = False
             continue
         if line.startswith("## "):
-            cur, in_disp, in_ev = None, False, False
+            cur, in_disp, in_ev, in_conf = None, False, False, False
             continue
         if cur is None:
             continue
         disp = _DISPOSITION.match(line)
         ev = _EVIDENCE.match(line)
+        conf = _CONFIRMATION.match(line)
         if disp:
-            in_disp, in_ev = True, False
+            in_disp, in_ev, in_conf = True, False, False
             cur["disposition"] = disp.group(1).strip()
         elif ev:
-            in_disp, in_ev = False, True
+            in_disp, in_ev, in_conf = False, True, False
             cur["evidence"] = ev.group(1).strip()
+        elif conf:
+            in_disp, in_ev, in_conf = False, False, True
+            cur["confirmation"] = conf.group(1).strip()
         elif _LABEL.match(line):
-            in_disp = in_ev = False
+            in_disp = in_ev = in_conf = False
         elif in_disp and line.strip() and not line.strip().startswith("```"):
             # A wrapped disposition continues; text after an EMPTY `Disposition:` is not one
             # (a code fence or a closing remark must not turn "no disposition" into an invalid one).
@@ -579,6 +588,8 @@ def parse_findings(text: str) -> List[Dict[str, str]]:
                 cur["disposition"] = (cur["disposition"] + " " + line.strip()).strip()
         elif in_ev and line.strip():
             cur["evidence"] = (cur["evidence"] + " " + line.strip()).strip()
+        elif in_conf and line.strip() and cur["confirmation"] and not line.strip().startswith("```"):
+            cur["confirmation"] = (cur["confirmation"] + " " + line.strip()).strip()
     return out
 
 
@@ -590,6 +601,17 @@ def cited_paths(text: str) -> List[str]:
         if re.search(r"[A-Za-z][A-Za-z0-9+.-]*://\S*$", before):
             continue
         out.append(m.group(1))
+    return out
+
+
+def cited_lines(text: str) -> List[Tuple[str, int, int]]:
+    """(path, first line, last line) for every `path:N` or `path:N-M` citation."""
+    out: List[Tuple[str, int, int]] = []
+    for m in _LINE_CITE.finditer(text):
+        if re.search(r"[A-Za-z][A-Za-z0-9+.-]*://\S*$", text[: m.start()]):
+            continue
+        first = int(m.group(2))
+        out.append((m.group(1), first, int(m.group(3) or first)))
     return out
 
 
@@ -619,6 +641,16 @@ def citation_problems(d: Path, kind: str, findings: Sequence[Dict[str, str]]) ->
                 continue
             if not any((b / path).exists() for b in bases):
                 out.append(f"{kind} {f['id']} cites {path}, which does not exist (item, project or any repos/ checkout)")
+        for path, first, last in cited_lines(where + " " + f.get("evidence", "")):
+            found = next((b / path for b in bases if (b / path).is_file()), None)
+            if found is None:
+                continue
+            try:
+                length = len(found.read_text(encoding="utf-8", errors="replace").splitlines())
+            except OSError:
+                continue
+            if first < 1 or last < first or last > length:
+                out.append(f"{kind} {f['id']} cites {path}:{first}" + (f"-{last}" if last != first else "") + f", but the file has {length} lines")
     return out
 
 
@@ -681,7 +713,44 @@ def review_problems(d: Path, kind: str) -> List[str]:
                 f"{kind} {tag} Disposition {disp!r} must be ACCEPTED: <{MIN_ACCEPT_CHARS}+ chars what changed>, "
                 f"REJECTED: <{MIN_REJECT_CHARS}+ chars of evidence>, or ESCALATED: Q<n>"
             )
+    if kind == "verify":
+        problems += fix_commit_problems(d, findings) + confirmation_problems(findings)
     return problems
+
+
+def fix_commit_problems(d: Path, findings: Sequence[Dict[str, str]]) -> List[str]:
+    """A fixed finding names the commit that fixed it, and that commit exists in a checked-out repo."""
+    repos = [p for p in sorted((d.parent.parent / "repos").glob("*")) if (p / ".git").exists()] if (d.parent.parent / "repos").is_dir() else []
+    out: List[str] = []
+    for f in findings:
+        verb, _, rest = f["disposition"].partition(":")
+        if verb.strip().upper() != "ACCEPTED" or not rest.strip():
+            continue
+        shas = _SHA.findall(rest)
+        if not shas:
+            out.append(f"verify {f['id']} is ACCEPTED without the fixing commit: name its sha")
+        elif repos and not any(_git_ok(r, "cat-file", "-e", sha + "^{commit}") for r in repos for sha in shas):
+            out.append(f"verify {f['id']} names commit {shas[0]}, which is in no repos/ checkout")
+    return out
+
+
+def confirmation_problems(findings: Sequence[Dict[str, str]]) -> List[str]:
+    """The reviewer, never the author, confirms each answer: HOLDS for a fix, CONCEDED for a rejection."""
+    out: List[str] = []
+    for f in findings:
+        verb = f["disposition"].partition(":")[0].strip().upper()
+        if verb == "ESCALATED":
+            continue
+        word, _, rest = f["confirmation"].partition(":")
+        word, rest = word.strip().upper(), rest.strip()
+        want = "HOLDS" if verb == "ACCEPTED" else "CONCEDED"
+        if not f["confirmation"]:
+            out.append(f"verify {f['id']} has no Confirmation: the reviewer has not re-checked the {'fix' if verb == 'ACCEPTED' else 'rejection'}")
+        elif word == "REOPEN":
+            out.append(f"verify {f['id']} is reopened by the reviewer: {rest or '(no reason)'}")
+        elif word != want or len(rest) < MIN_REJECT_CHARS:
+            out.append(f"verify {f['id']} Confirmation must be {want}: <{MIN_REJECT_CHARS}+ chars of what was re-run and seen> or REOPEN: <why>")
+    return out
 
 
 def gate_review(d: Path, kind: str) -> None:
@@ -821,7 +890,7 @@ def gate_trace(d: Path, upto: str = "grapes") -> None:
 def gate_plan(d: Path) -> None:
     """Everything about the plan a machine can check, before a human spends attention on it."""
     problems = lint_item(d)
-    for kind in REVIEWS:
+    for kind in PLAN_REVIEWS:
         problems += review_problems(d, kind)
     if not problems:
         problems += trace_problems(d)
@@ -957,6 +1026,12 @@ def is_review(issue: dict) -> bool:
     return "review" in [str(x).lower() for x in issue.get("labels") or []]
 
 
+def review_approved(task_id: str, run: Runner = bd_runner) -> bool:
+    """A review subtask is only worked after the human comments APPROVED on it."""
+    comments = json.loads(run(["comments", task_id, "--json"]) or "[]")
+    return any(re.match(r"\s*APPROVED\b", str(c.get("text") or c.get("body") or "")) for c in comments if isinstance(c, dict))
+
+
 def story_tasks(epic: str, run: Runner = bd_runner) -> Tuple[List[dict], List[str]]:
     tasks = _issues(run(["list", "--parent", epic, "--all", "--json", "--limit", "0"]))
     ready = [str(i.get("id")) for i in _issues(run(["ready", "--parent", epic, "--json"]))]
@@ -1003,6 +1078,176 @@ def gate_dev_done(d: Path, epic: str, run: Runner = bd_runner) -> None:
     ]
     if owed:
         raise GateFailure("still owed: " + ", ".join(owed))
+    unapproved = [str(t.get("id")) for t in tasks if is_review(t) and not review_approved(str(t.get("id")), run)]
+    if unapproved:
+        raise GateFailure("review subtasks closed without an APPROVED comment: " + ", ".join(unapproved))
+
+
+# --------------------------------------------------------------------------- build gates
+#
+# The implement loop is run by an agent, so what it says about itself is not evidence. These
+# gates read beads and git: the tasks, their close reasons, and the commits actually made.
+
+MAX_COMMIT_LINES = 300
+MIN_CLOSE_REASON = 20
+LOCKFILES = ("package-lock.json", "pnpm-lock.yaml", "yarn.lock", "go.sum", "Cargo.lock", "poetry.lock", "uv.lock")
+_GRAPE_TITLE = re.compile(r"^\s*G(\d+)\b")
+
+
+def _git(repo: Path, *args: str) -> str:
+    proc = subprocess.run(
+        ["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8", timeout=60, check=False
+    )
+    if proc.returncode != 0:
+        raise GateFailure(f"git {' '.join(args)} failed in {repo}: {proc.stderr.strip() or proc.stdout.strip()}")
+    return proc.stdout
+
+
+def _git_ok(repo: Path, *args: str) -> bool:
+    try:
+        _git(repo, *args)
+        return True
+    except (GateFailure, OSError, subprocess.SubprocessError):
+        return False
+
+
+def default_base(repo: Path) -> str:
+    try:
+        ref = _git(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").strip()
+        if ref:
+            return ref
+    except GateFailure:
+        pass
+    for cand in ("origin/main", "origin/master", "main", "master"):
+        if _git_ok(repo, "rev-parse", "--verify", "--quiet", cand):
+            return cand
+    raise GateFailure("cannot tell the default branch: pass --base <ref>")
+
+
+def commits_since(repo: Path, base: str) -> List[dict]:
+    """Non-merge commits in base..HEAD: sha, full message, changed lines (lockfiles and binaries excluded)."""
+    out: List[dict] = []
+    shas = _git(repo, "rev-list", "--reverse", "--no-merges", f"{base}..HEAD").split()
+    for sha in shas:
+        message = _git(repo, "show", "-s", "--format=%B", sha)
+        lines = 0
+        for row in _git(repo, "show", "--numstat", "--format=", sha).splitlines():
+            added, _, rest = row.partition("\t")
+            deleted, _, path = rest.partition("\t")
+            if added.isdigit() and deleted.isdigit() and Path(path).name not in LOCKFILES:
+                lines += int(added) + int(deleted)
+        out.append({"sha": sha, "message": message, "lines": lines})
+    return out
+
+
+def build_problems(d: Path, epic: str, repo: Path, base: Optional[str], run: Runner = bd_runner) -> List[str]:
+    """Everything the implement loop owes, computed: tasks closed with evidence, commits that say what they are."""
+    state, counts = loop_status(epic, run)
+    if state != "COMPLETE":
+        return [f"the implement loop is not finished ({state}): {counts}"]
+    story = str(story_meta(d).get("id") or d.name)
+    tasks, _ = story_tasks(epic, run)
+    problems: List[str] = []
+    for t in tasks:
+        reason = str(t.get("close_reason") or "").strip()
+        if len(reason) < MIN_CLOSE_REASON:
+            problems.append(f"{t.get('id')} was closed without evidence (close reason under {MIN_CLOSE_REASON} chars)")
+    commits = commits_since(repo, base or default_base(repo))
+    grapes = [t for t in tasks if not is_review(t)]
+    if grapes and not commits:
+        problems.append("tasks are closed but there are no commits on this branch")
+    for c in commits:
+        short = c["sha"][:8]
+        if story.lower() not in c["message"].lower():
+            problems.append(f"commit {short} does not carry the story id {story}")
+        if c["lines"] > MAX_COMMIT_LINES:
+            problems.append(f"commit {short} changes {c['lines']} lines (over {MAX_COMMIT_LINES}): the task was not a grape, split it")
+    text = "\n".join(c["message"].lower() for c in commits)
+    for t in grapes:
+        if str(t.get("id")).lower() not in text:
+            problems.append(f"no commit carries task id {t.get('id')}: the work cannot be traced to its grape")
+    return problems
+
+
+def gate_build(d: Path, epic: str, repo: Path, base: Optional[str], run: Runner = bd_runner) -> None:
+    problems = build_problems(d, epic, repo, base, run)
+    if problems:
+        raise GateFailure("; ".join(problems))
+
+
+def _grape_titles(d: Path) -> Dict[str, Tuple[str, bool]]:
+    """G<n> -> (heading text, declared `Depends: none`)."""
+    p = planning_file(d, "grapes.md")
+    out: Dict[str, Tuple[str, bool]] = {}
+    cur: Optional[str] = None
+    for line in read_doc(p)[1].splitlines() if p.is_file() else []:
+        head = _GRAPE_HEAD.match(line)
+        if head:
+            cur = head.group(1)
+            out[cur] = (head.group(2).strip(), False)
+        elif cur and re.match(r"^\s*[-*]\s+Depends:\s*none\b", line, re.IGNORECASE):
+            out[cur] = (out[cur][0], True)
+    return out
+
+
+def handover_problems(d: Path, epic: str, run: Runner = bd_runner) -> List[str]:
+    """The beads tasks are the plan's grapes, one each, with the ordering as real edges."""
+    grapes = _grape_titles(d)
+    tasks = [t for t in _issues(run(["list", "--parent", epic, "--all", "--json", "--limit", "0"])) if not is_review(t)]
+    by_grape: Dict[str, List[dict]] = {}
+    problems: List[str] = []
+    for t in tasks:
+        m = _GRAPE_TITLE.match(str(t.get("title", "")))
+        if not m:
+            problems.append(f"task {t.get('id')} {t.get('title')!r} is not titled `G<n>: <grape title>`")
+            continue
+        by_grape.setdefault(f"G{m.group(1)}", []).append(t)
+    for g in grapes:
+        n = len(by_grape.get(g, []))
+        if n == 0:
+            problems.append(f"{g} has no beads task")
+        elif n > 1:
+            problems.append(f"{g} has {n} beads tasks: a rerun duplicated it")
+    for g in by_grape:
+        if g not in grapes:
+            problems.append(f"beads task for {g}, which planning/grapes.md does not have")
+    order = list(grapes)
+    ids = {str(t["id"]): g for g, ts in by_grape.items() for t in ts}
+    for i, g in enumerate(order):
+        if i == 0 or grapes[g][1] or len(by_grape.get(g, [])) != 1:
+            continue
+        deps = [str(x.get("depends_on_id")) for x in by_grape[g][0].get("dependencies") or [] if x.get("type") == "blocks"]
+        earlier = set(order[:i])
+        if not any(ids.get(x) in earlier for x in deps):
+            problems.append(f"{g} depends on no earlier grape in beads: its order lives only in prose (add the edge, or `- Depends: none`)")
+    return problems
+
+
+def gate_handover(d: Path, epic: str, run: Runner = bd_runner) -> None:
+    problems = handover_problems(d, epic, run)
+    if problems:
+        raise GateFailure("; ".join(problems))
+
+
+def cites_problems(text: str, repo: Path) -> List[str]:
+    """Every file a document names exists in the repo checkout, and every cited line is inside it."""
+    out: List[str] = []
+    for path in dict.fromkeys(cited_paths(text)):
+        if not (repo / path.lstrip("./")).exists():
+            out.append(f"names {path}, which is not in {repo}")
+    for path, first, last in cited_lines(text):
+        f = repo / path.lstrip("./")
+        if f.is_file() and last > len(f.read_text(encoding="utf-8", errors="replace").splitlines()):
+            out.append(f"cites {path}:{first}" + (f"-{last}" if last != first else "") + ", past the end of the file")
+    return out
+
+
+def gate_cites(file: Path, repo: Path) -> None:
+    if not file.is_file():
+        raise GateFailure(f"{file} does not exist")
+    problems = cites_problems(file.read_text(encoding="utf-8"), repo)
+    if problems:
+        raise GateFailure("; ".join(problems))
 
 
 # --------------------------------------------------------------------------- Jira (one adapter)
@@ -1132,10 +1377,17 @@ def build_parser() -> argparse.ArgumentParser:
     x = gs.add_parser("trace", help="acceptance criteria <-> spec rows <-> grapes")
     x.add_argument("story")
     x.add_argument("--upto", choices=("specs", "grapes"), default="grapes")
-    for name in ("grapes-closed", "dev-done"):
+    for name in ("grapes-closed", "dev-done", "handover", "build"):
         x = gs.add_parser(name)
         x.add_argument("story")
         x.add_argument("--epic", required=True)
+        if name == "build":
+            x.add_argument("--repo", default=".", help="the repo checkout the work was committed in")
+            x.add_argument("--base", help="the ref the work branched from (default: the default branch)")
+    x = gs.add_parser("cites", help="every file a document names exists in the repo")
+    x.add_argument("story")
+    x.add_argument("file")
+    x.add_argument("--repo", default=".")
 
     st = sub.add_parser("status", help="implement-loop state for a beads epic")
     st.add_argument("--epic", required=True)
@@ -1202,6 +1454,12 @@ def run(argv: Optional[Sequence[str]] = None, bd: Runner = bd_runner) -> int:
                 gate_trace(d, args.upto)
             elif args.gate == "grapes-closed":
                 gate_grapes_closed(args.epic, bd)
+            elif args.gate == "handover":
+                gate_handover(d, args.epic, bd)
+            elif args.gate == "build":
+                gate_build(d, args.epic, Path(args.repo), args.base, bd)
+            elif args.gate == "cites":
+                gate_cites(Path(args.file), Path(args.repo))
             else:
                 gate_dev_done(d, args.epic, bd)
             print(f"PASS {args.gate}")

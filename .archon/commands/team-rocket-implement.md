@@ -20,9 +20,9 @@ Read `.archon/team-rocket/opinions.md` once per iteration. Then run `python3 .ar
 
 1. Claim the next ready task (`bd update <id> --claim`). Read it fully.
 2. Do exactly what it says. Design decisions are already made. Code and tests together, to the task's spec.
-3. Commits: one logical change each. Aim for 50 to 150 changed lines; above 300, stop and split (see 6). The message carries the story id.
+3. Commits: one logical change each. Aim for 50 to 150 changed lines; above 300, stop and split (see 6). The message carries the story id, and ends with the trailer `Task: <task id>`. The build gate reads git: a commit with no story id, over 300 lines, or a closed grape no commit names fails the story.
 4. Run the gates the task lists. Smoke-run the change if it is runnable.
-5. Close the task with evidence: `bd close <id> --reason="..."` and a comment with what you ran and saw.
+5. Close the task with evidence: `bd close <id> --reason="..."` where the reason says what you ran and what you saw (at least 20 characters; "done" is refused), and a comment with the same detail.
 6. If reality does not match the task (a file is not where it says, the approach cannot work as written, the diff wants to grow past 300 lines): do not improvise. Comment what you found, set the task blocked with the reason (`bd update <id> --status=blocked`), and end the iteration.
 
 A review subtask (label `review`) commits on the existing PR branch. A `reply-only` review subtask means a thread reply and **no code**.

@@ -11,7 +11,7 @@ Where everything lives, so any harness (and any agent) can find it without being
       wiki/*.md                  localised knowledge: Confluence, Jira, docs. Read-only inputs.
       planning/                  the agents' discussion and the human's input
         discovery.md  scope.md  challenge.md  design.md  critique.md
-        questions.md  grapes.md  approval.md
+        questions.md  grapes.md  approval.md  verify.md
       specs/*.md                 generated: behaviours and the tests that pin them
 ```
 
@@ -57,3 +57,27 @@ in the work item, the project and every `repos/` checkout, and refuses a path it
 what you opened, never what you expect to be there.
 `tr gate review <KEY> challenge|critique` reads the dispositions; `tr gate plan <KEY>` runs
 every machine check on the plan, and `tr approve` refuses until it passes.
+
+## After the plan: the build is checked by code too
+
+`planning/verify.md` is the same review format applied to the diff, with two differences. `ACCEPTED`
+names the fixing commit (`ACCEPTED: fixed in <sha> (what changed)`), and the reviewer answers each
+disposition with `Confirmation: HOLDS: <what was re-run and seen>` (for a fix), `CONCEDED: ...` (for a
+rejection) or `REOPEN: ...`. The author never writes `Confirmation`. `tr gate review <KEY> verify`
+refuses a missing disposition, a sha that is in no `repos/` checkout, a missing or reopened
+confirmation, and a `file:line` that is past the end of the file.
+
+An agent's own report that a stage is finished is a claim, never a pass. The workflow gates read
+beads and git:
+
+| Gate | Refuses when |
+|---|---|
+| `tr gate handover <KEY> --epic E` | a grape has no task, a task is a duplicate or not titled `G<n>: ...`, or a grape after G1 blocks on no earlier grape (unless `- Depends: none`) |
+| `tr gate build <KEY> --epic E [--repo R] [--base B]` | the loop is not COMPLETE (a parked or stuck story fails here), a task closed with a reason under 20 characters, a commit without the story id or over 300 changed lines (lockfiles excluded), or a grape no commit names with `Task: <id>` |
+| `tr gate cites <KEY> <file> --repo R` | a PR body names a file that is not in the checkout, or a line past its end |
+| `tr gate review <KEY> verify` | see above; this is the ship gate, and the reviewer's verdict file can only add a refusal |
+| `tr gate dev-done <KEY> --epic E` | anything is still owed, or a review subtask closed without an `APPROVED` comment on it |
+
+Two things stay with the agents: whether a diff is *good* (that is verify's job, on a different model
+than the code's author) and that an `APPROVED` comment came from a human (beads comments carry no
+signature).

@@ -53,7 +53,7 @@ The machine checks on the plan (`tr gate review`, `tr gate trace`, `tr gate plan
 - every review finding needs a disposition: `ACCEPTED: <what changed>`, `REJECTED: <evidence>` (never for a BLOCKER), or `ESCALATED: Q<n>` to a question the human must answer;
 - every acceptance criterion is covered by a spec row, every spec row covers a criterion (else it is scope creep), and every spec row is pinned by a grape.
 - **handover**: the approved grapes become beads tasks; the original Jira story is synced.
-- **implement**: james does one grape per iteration, fresh context. A grape reality disagrees with is marked **blocked**, not improvised. When only blocked work is left the story **parks** for a human instead of looping.
+- **implement**: james does one grape per iteration, fresh context. A grape reality disagrees with is marked **blocked**, not improvised. When only blocked work is left the story **parks** for a human instead of looping. The loop's own "done" token is a claim: `tr gate build` reads beads and git before anything is verified or shipped (see `core/layout.md`).
 - **verify / fix / confirm**: jessie proves it, james fixes, jessie confirms. A broken change cannot reach the PR.
 - **pr / report / retro**: stacked PRs per grape plus a roll-up, a report of what happened, and what the team learned.
 
@@ -126,7 +126,7 @@ Each story keeps its beads epic, external id, questions and grapes and lands in 
 
 ## Reviewer independence
 
-`challenge` and `critique` run in a fresh context, so they never see the author's reasoning, and on the `@reviewer` alias, so not on the author's model. The authors use Archon's `large` tier (claude/opus by default); `.archon/config.yaml` defines `@reviewer` as claude/sonnet. `tests/test_reviewer_independence.py` fails if the two ever resolve to the same model.
+`verify` and `confirm` review code the same way: they run on `@verifier` (claude/opus), `implement` and `fix` on Archon's `medium` tier, and the same test enforces it. `challenge` and `critique` run in a fresh context, so they never see the author's reasoning, and on the `@reviewer` alias, so not on the author's model. The authors use Archon's `large` tier (claude/opus by default); `.archon/config.yaml` defines `@reviewer` as claude/sonnet. `tests/test_reviewer_independence.py` fails if the two ever resolve to the same model.
 
 A different model version still shares much of its training. For blind spots that differ more, point the alias at another provider: `archon ai alias set @reviewer <provider> <model>`. If your project already has a `.archon/config.yaml`, merge the `aliases:` block into it instead of overwriting.
 

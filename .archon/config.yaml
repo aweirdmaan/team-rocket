@@ -7,3 +7,8 @@ aliases:
   "@reviewer":
     provider: claude
     model: sonnet
+  # Runs verify and confirm, which review code that the implement and fix nodes (`medium`, claude/sonnet)
+  # wrote. Same rule: it must resolve to a different model than the code's author.
+  "@verifier":
+    provider: claude
+    model: opus

@@ -13,8 +13,10 @@ tr = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(tr)
 
 
-def fake_bd(tasks, ready):
+def fake_bd(tasks, ready, approved=()):
     def run(args):
+        if args[0] == "comments":
+            return json.dumps([{"text": "APPROVED"}] if args[1] in approved else [{"text": "looks fine"}])
         if args[0] == "list":
             return json.dumps(tasks)
         if args[0] == "ready":
@@ -614,6 +616,9 @@ class CitationTests(StoryCase):
         with self.assertRaisesRegex(tr.GateFailure, "cites src/billing/totals.py"):
             tr.gate_review(self.d, "critique")
         (repo / "src" / "billing" / "totals.py").write_text("x = 1\n", encoding="utf-8")
+        with self.assertRaisesRegex(tr.GateFailure, r"src/billing/totals.py:40, but the file has 1 lines"):
+            tr.gate_review(self.d, "critique")
+        (repo / "src" / "billing" / "totals.py").write_text("x = 1\n" * 50, encoding="utf-8")
         tr.gate_review(self.d, "critique")
 
     def test_urls_and_version_numbers_are_not_paths(self):
@@ -692,7 +697,216 @@ class GateTests(StoryCase):
             tr.gate_dev_done(self.d, "e", fake_bd([task("a", "closed")], []))
 
     def test_dev_done_passes_when_nothing_is_owed(self):
-        tr.gate_dev_done(self.d, "e", fake_bd([task("a", "closed"), task("R1", "closed", ["review"])], []))
+        tr.gate_dev_done(self.d, "e", fake_bd([task("a", "closed"), task("R1", "closed", ["review"])], [], approved=["R1"]))
+
+    def test_a_review_subtask_closed_without_the_humans_approval_is_refused(self):
+        with self.assertRaisesRegex(tr.GateFailure, "closed without an APPROVED comment: R1"):
+            tr.gate_dev_done(self.d, "e", fake_bd([task("a", "closed"), task("R1", "closed", ["review"])], []))
+
+
+def git(repo, *args):
+    import subprocess
+
+    return subprocess.run(
+        ["git", "-C", str(repo), "-c", "user.email=t@t", "-c", "user.name=t", *args],
+        check=True, capture_output=True, text=True,
+    ).stdout.strip()
+
+
+class VerifyReviewTests(StoryCase):
+    """planning/verify.md: jessie's findings on the diff, james's dispositions, jessie's confirmations."""
+
+    def repo(self, files=None):
+        repo = self.d.parent.parent / "repos" / "api"
+        repo.mkdir(parents=True)
+        git(repo, "init", "-q", "-b", "main")
+        (repo / "src").mkdir()
+        (repo / "src" / "export.py").write_text("x = 1\n" * 60, encoding="utf-8")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "init")
+        return repo
+
+    def finding(self, disposition="", confirmation="", evidence="src/export.py:12"):
+        return (
+            "## Attacks tried\n\n- a\n\n"
+            "## F1 MAJOR | src/export.py:12 | the limit is off by one\n"
+            f"Failure: 10001 rows export\nChange: use >\nEvidence: {evidence}\n"
+            f"Disposition: {disposition}\n" + (f"Confirmation: {confirmation}\n" if confirmation else "")
+        )
+
+    def gate(self):
+        tr.gate_review(self.d, "verify")
+
+    def test_verify_is_a_review_kind_but_not_part_of_the_plan_gate(self):
+        self.assertIn("verify", tr.REVIEWS)
+        self.assertNotIn("verify", tr.PLAN_REVIEWS)
+        self.valid_plan()
+        tr.gate_plan(self.d)  # no planning/verify.md, and the plan gate does not ask for one
+
+    def test_an_unanswered_finding_fails(self):
+        self.review("verify", "findings", self.finding())
+        with self.assertRaisesRegex(tr.GateFailure, "verify F1 .* has no Disposition"):
+            self.gate()
+
+    def test_a_fix_must_name_a_commit_that_exists(self):
+        repo = self.repo()
+        self.review("verify", "findings", self.finding("ACCEPTED: fixed the limit comparison", "HOLDS: re-ran test_limit, 10001 rows now refused"))
+        with self.assertRaisesRegex(tr.GateFailure, "ACCEPTED without the fixing commit"):
+            self.gate()
+        self.review("verify", "findings", self.finding("ACCEPTED: fixed in deadbee1 (limit now >)", "HOLDS: re-ran test_limit, 10001 rows now refused"))
+        with self.assertRaisesRegex(tr.GateFailure, "deadbee1, which is in no repos/ checkout"):
+            self.gate()
+        sha = git(repo, "rev-parse", "--short", "HEAD")
+        self.review("verify", "findings", self.finding(f"ACCEPTED: fixed in {sha} (limit now >)", "HOLDS: re-ran test_limit, 10001 rows now refused"))
+        self.gate()
+
+    def test_the_author_cannot_confirm_their_own_fix(self):
+        repo = self.repo()
+        sha = git(repo, "rev-parse", "--short", "HEAD")
+        self.review("verify", "findings", self.finding(f"ACCEPTED: fixed in {sha} (limit now >)"))
+        with self.assertRaisesRegex(tr.GateFailure, "no Confirmation: the reviewer has not re-checked the fix"):
+            self.gate()
+
+    def test_a_reopened_finding_blocks_even_with_a_commit(self):
+        repo = self.repo()
+        sha = git(repo, "rev-parse", "--short", "HEAD")
+        self.review("verify", "findings", self.finding(f"ACCEPTED: fixed in {sha} (limit now >)", "REOPEN: test_limit still fails at 10001"))
+        with self.assertRaisesRegex(tr.GateFailure, "reopened by the reviewer: test_limit still fails"):
+            self.gate()
+
+    def test_a_rejection_needs_the_reviewer_to_concede(self):
+        self.review("verify", "findings", self.finding("REJECTED: the cap is documented as inclusive in docs/rounding.md", "HOLDS: yes it holds up fine"))
+        with self.assertRaisesRegex(tr.GateFailure, "Confirmation must be CONCEDED"):
+            self.gate()
+        self.review("verify", "findings", self.finding("REJECTED: the cap is documented as inclusive in docs/rounding.md", "CONCEDED: read docs/rounding.md, the cap is inclusive"))
+        self.gate()
+
+    def test_a_citation_past_the_end_of_the_file_is_refused(self):
+        self.repo()
+        self.review("verify", "findings", self.finding("REJECTED: the cap is documented as inclusive in docs/rounding.md", "CONCEDED: read it, cap is inclusive in the doc", evidence="src/export.py:400"))
+        with self.assertRaisesRegex(tr.GateFailure, r"src/export.py:400, but the file has 60 lines"):
+            self.gate()
+
+    def test_an_empty_verification_must_show_the_attacks_it_ran(self):
+        self.review("verify", "none", "## Attacks tried\n\n- one\n")
+        with self.assertRaisesRegex(tr.GateFailure, "at least 5 bullets"):
+            self.gate()
+        self.review("verify", "none")
+        self.gate()
+
+
+class BuildGateTests(StoryCase):
+    def setUp(self):
+        super().setUp()
+        self.story_md()
+        self.repo = self.d.parent.parent / "repos" / "api"
+        self.repo.mkdir(parents=True)
+        git(self.repo, "init", "-q", "-b", "main")
+        (self.repo / "a.txt").write_text("a\n", encoding="utf-8")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "base")
+        git(self.repo, "checkout", "-q", "-b", "work")
+
+    def commit(self, message, lines=3, name="f.txt"):
+        (self.repo / name).write_text("line\n" * lines, encoding="utf-8")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", message)
+
+    def closed(self, id, reason="added the writer, test_csv green (3 passed)", labels=()):
+        return dict(task(id, "closed", labels), close_reason=reason)
+
+    def gate(self, tasks):
+        tr.gate_build(self.d, "e", self.repo, "main", fake_bd(tasks, []))
+
+    def test_passes_when_every_task_is_closed_with_evidence_and_traced_to_a_commit(self):
+        self.commit("PROJ-1 write csv\n\nTask: kiro-1")
+        self.gate([self.closed("kiro-1")])
+
+    def test_a_loop_that_ended_early_fails_whatever_the_agent_said(self):
+        self.commit("PROJ-1 write csv\n\nTask: kiro-1")
+        with self.assertRaisesRegex(tr.GateFailure, r"not finished \(CONTINUE\)"):
+            tr.gate_build(self.d, "e", self.repo, "main", fake_bd([task("kiro-1", "closed"), task("kiro-2", "open")], ["kiro-2"]))
+        with self.assertRaisesRegex(tr.GateFailure, r"not finished \(PARKED\)"):
+            tr.gate_build(self.d, "e", self.repo, "main", fake_bd([task("kiro-1", "blocked")], []))
+
+    def test_a_task_closed_without_evidence_fails(self):
+        self.commit("PROJ-1 write csv\n\nTask: kiro-1")
+        with self.assertRaisesRegex(tr.GateFailure, "kiro-1 was closed without evidence"):
+            self.gate([self.closed("kiro-1", reason="done")])
+
+    def test_closed_tasks_and_no_commits_fails(self):
+        with self.assertRaisesRegex(tr.GateFailure, "no commits on this branch"):
+            self.gate([self.closed("kiro-1")])
+
+    def test_a_commit_without_the_story_id_fails(self):
+        self.commit("write csv\n\nTask: kiro-1")
+        with self.assertRaisesRegex(tr.GateFailure, "does not carry the story id PROJ-1"):
+            self.gate([self.closed("kiro-1")])
+
+    def test_an_oversized_commit_fails_but_a_lockfile_does_not_count(self):
+        self.commit("PROJ-1 big\n\nTask: kiro-1", lines=301)
+        with self.assertRaisesRegex(tr.GateFailure, "changes 301 lines .*split it"):
+            self.gate([self.closed("kiro-1")])
+        git(self.repo, "reset", "-q", "--hard", "main")
+        self.commit("PROJ-1 lock\n\nTask: kiro-1", lines=400, name="package-lock.json")
+        self.gate([self.closed("kiro-1")])
+
+    def test_a_grape_no_commit_traces_to_fails_but_a_reply_only_review_is_exempt(self):
+        self.commit("PROJ-1 write csv\n\nTask: kiro-1")
+        with self.assertRaisesRegex(tr.GateFailure, "no commit carries task id kiro-2"):
+            self.gate([self.closed("kiro-1"), self.closed("kiro-2")])
+        self.gate([self.closed("kiro-1"), self.closed("kiro-3", labels=["review"])])
+
+
+class HandoverGateTests(StoryCase):
+    GRAPES = "---\nkind: grapes\nstory: PROJ-1\nstatus: final\n---\n\n## G1 writer\n- Spec: S1\n## G2 limit\n- Spec: S2\n## G3 docs\n- Spec: S2\n- Depends: none\n"
+
+    def tasks(self, *titles, edges=None):
+        edges = edges or {}
+        return [
+            dict(task(f"t{i}", "open"), title=t, dependencies=[{"depends_on_id": d, "type": "blocks"} for d in edges.get(f"t{i}", [])])
+            for i, t in enumerate(titles, 1)
+        ]
+
+    def check(self, tasks):
+        self.write("grapes.md", self.GRAPES)
+        tr.gate_handover(self.d, "e", fake_bd(tasks, []))
+
+    def test_one_task_per_grape_with_the_order_as_an_edge_passes(self):
+        self.check(self.tasks("G1: writer", "G2: limit", "G3: docs", edges={"t2": ["t1"]}))
+
+    def test_a_missing_grape_fails(self):
+        with self.assertRaisesRegex(tr.GateFailure, "G2 has no beads task"):
+            self.check(self.tasks("G1: writer", "G3: docs"))
+
+    def test_a_rerun_that_duplicated_a_task_fails(self):
+        with self.assertRaisesRegex(tr.GateFailure, "G1 has 2 beads tasks"):
+            self.check(self.tasks("G1: writer", "G1: writer", "G2: limit", "G3: docs", edges={"t3": ["t1"]}))
+
+    def test_order_that_lives_only_in_prose_fails(self):
+        with self.assertRaisesRegex(tr.GateFailure, "G2 depends on no earlier grape in beads"):
+            self.check(self.tasks("G1: writer", "G2: limit", "G3: docs"))
+
+    def test_a_task_that_is_not_a_grape_fails(self):
+        with self.assertRaisesRegex(tr.GateFailure, "not titled `G<n>"):
+            self.check(self.tasks("write the csv", "G2: limit", "G3: docs", edges={"t2": ["t1"]}))
+
+
+class CitesGateTests(unittest.TestCase):
+    def test_a_pr_body_naming_a_file_that_is_not_there_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "src").mkdir()
+            (repo / "src" / "a.py").write_text("x\n" * 5, encoding="utf-8")
+            body = repo / "pr.md"
+            body.write_text("changes src/a.py:3 and src/ghost.py", encoding="utf-8")
+            with self.assertRaisesRegex(tr.GateFailure, "names src/ghost.py"):
+                tr.gate_cites(body, repo)
+            body.write_text("changes src/a.py:3-9", encoding="utf-8")
+            with self.assertRaisesRegex(tr.GateFailure, "past the end of the file"):
+                tr.gate_cites(body, repo)
+            body.write_text("changes src/a.py:3-5", encoding="utf-8")
+            tr.gate_cites(body, repo)
 
 
 class CliTests(StoryCase):

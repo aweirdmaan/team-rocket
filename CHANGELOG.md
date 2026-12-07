@@ -60,6 +60,20 @@ interface; the KiroCrew app and the Claude Code plugin follow.
   so a Confluence export with extra metadata still loads.
 - `scripts/build_archon.py`; `make validate` fails if `.archon/` drifted.
 
+- The build is checked by code, not by the agent's word. `tr gate handover` (tasks are the grapes, one each,
+  ordering as real edges), `tr gate build` (loop COMPLETE, every task closed with evidence, every commit carries
+  the story id and stays under 300 lines, every grape named by a `Task:` trailer), `tr gate cites` (PR bodies name
+  only files that exist) and `tr gate review <KEY> verify` (the ship gate) replace the workflow's trust in a
+  parked file, a loop token and a verdict file. A reviewer's verdict can now only add a refusal.
+- `planning/verify.md`: verification uses the review format. A fix names its commit, the reviewer confirms or
+  reopens each answer (`Confirmation:`), the author never does. `file:line` citations are checked against the
+  file's length in every review.
+- `@verifier` alias (claude/opus) runs `verify` and `confirm`; a test fails if it resolves to the model that wrote
+  the code (`implement`, `fix`).
+- `tr gate dev-done` also refuses a review subtask closed without an `APPROVED` comment.
+- Eval cases for the build steps: verify (finds a seeded off-by-one, does not pad a sound change), fix, confirm
+  (reopens a fix that does not hold), implement (blocks instead of improvising), handover, pr, dev-done.
+
 ### Changed
 - BREAKING: the story layout. `TR_STORIES` is gone; `--root` / `TR_PROJECTS` is
   the projects root and stories live under `<project>/work-items/<KEY>/`. Run
