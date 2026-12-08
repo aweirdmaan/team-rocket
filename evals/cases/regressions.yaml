@@ -1,0 +1,6 @@
+# Real incidents, one case each: a plan that was approved and turned out wrong, a review comment the
+# team keeps making, a failure mode that shipped. Same schema as steps.yaml, with `source: real` and
+# `split: holdout` (a case from a real failure is never tuned against). Add the story or PR it came
+# from in `description`. Empty until the team's real failures (the opinions and failure-modes content,
+# decision Q15) are collected.
+[]

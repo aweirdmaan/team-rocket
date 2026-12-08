@@ -1,0 +1,20 @@
+# team-rocket-prove: opt-in proof of concept. Run it after handover when the
+# riskiest assumption in the design deserves a throwaway test before the build.
+name: team-rocket-prove
+description: |
+  Use when: the human wants the riskiest assumption proven before implementing.
+  Input: the story id.
+  Output: proof.md in the story directory and a verdict on the epic; a run
+  report.
+
+nodes:
+  - id: prove
+    command: team-rocket-prove
+    model: large
+    context: fresh
+
+  - id: report
+    command: team-rocket-report
+    depends_on: [prove]
+    model: medium
+    context: fresh

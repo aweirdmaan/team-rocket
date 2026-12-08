@@ -1,0 +1,116 @@
+# team-rocket-implement: turn an approved plan into verified PRs.
+# Refuses to start unless the human approved the CURRENT grapes.md and every
+# question is answered. Approval is `tr.py approve <story-id>`, never a prompt.
+name: team-rocket-implement
+description: |
+  Use when: team-rocket-plan finished, the questions are answered, and the human
+  ran `tr.py approve <story-id>`.
+  Input: the story id.
+  Output: verified, stacked PRs and a beads trail of every decision. A story with
+  only blocked work left parks for a human instead of looping.
+  Nothing an agent says passes a stage: the gates read beads, git and the files.
+
+nodes:
+  - id: approval
+    command: team-rocket-approval
+    model: medium
+    context: fresh
+
+  - id: approval-gate
+    depends_on: [approval]
+    bash: "head -1 \"$ARTIFACTS_DIR/approve-verdict\" | grep -qx PASS || { cat \"$ARTIFACTS_DIR/approve-verdict\" >&2; exit 1; }"
+
+  # The status follows the approval: building only from an intact approval.
+  - id: start-building
+    depends_on: [approval-gate]
+    bash: "python3 .archon/team-rocket/tr.py set \"$(head -1 \"$ARTIFACTS_DIR/story-id\")\" status building"
+
+  - id: handover
+    command: team-rocket-handover
+    depends_on: [start-building]
+    model: large
+    context: fresh
+
+  # The tasks must be the plan's grapes, one each, with the order as real edges.
+  - id: handover-gate
+    depends_on: [handover]
+    bash: "id=$(head -1 \"$ARTIFACTS_DIR/story-id\"); python3 .archon/team-rocket/tr.py gate handover \"$id\" --epic \"$(python3 .archon/team-rocket/tr.py epic \"$id\")\""
+
+  - id: implement
+    depends_on: [handover-gate]
+    model: medium
+    loop:
+      prompt: |
+        Follow .archon/commands/team-rocket-implement.md for one grape.
+        When the story has no open tasks left, end your reply with exactly:
+        <promise>ALL_TASKS_COMPLETE</promise>
+        Otherwise NEVER write that token anywhere, even negated - the
+        harness also matches the bare token at end-of-output.
+      until: ALL_TASKS_COMPLETE
+      max_iterations: 25
+      fresh_context: true
+
+  # The loop's own token is a claim. This reads beads and git: every task closed with
+  # evidence (so a parked or stuck story fails here), every commit carries the story id
+  # and stays under the size limit, every grape is named by a commit.
+  - id: build-gate
+    depends_on: [implement]
+    bash: "id=$(head -1 \"$ARTIFACTS_DIR/story-id\"); python3 .archon/team-rocket/tr.py gate build \"$id\" --epic \"$(python3 .archon/team-rocket/tr.py epic \"$id\")\""
+
+  # verify and confirm review code they did not write: `@verifier` must resolve to a different
+  # model than implement and fix (tests/test_reviewer_independence.py enforces it).
+  - id: verify
+    command: team-rocket-verify
+    depends_on: [build-gate]
+    model: "@verifier"
+    context: fresh
+
+  - id: fix
+    command: team-rocket-fix
+    depends_on: [verify]
+    model: medium
+    context: fresh
+
+  - id: confirm
+    command: team-rocket-confirm
+    depends_on: [fix]
+    model: "@verifier"
+    context: fresh
+
+  # The reviewer's verdict can only add a refusal. The gate recomputes: every finding answered,
+  # every fix names a real commit, every answer confirmed by the reviewer, nothing reopened.
+  - id: ship-gate
+    depends_on: [confirm]
+    bash: |
+      id=$(head -1 "$ARTIFACTS_DIR/story-id")
+      python3 .archon/team-rocket/tr.py gate review "$id" verify || exit 1
+      python3 .archon/team-rocket/tr.py gate build "$id" --epic "$(python3 .archon/team-rocket/tr.py epic "$id")" || exit 1
+      head -1 "$ARTIFACTS_DIR/confirm-verdict" | grep -qx PASS || { cat "$ARTIFACTS_DIR/confirm-verdict" >&2; exit 1; }
+
+  - id: pr
+    command: team-rocket-pr
+    depends_on: [ship-gate]
+    model: medium
+    context: fresh
+
+  # PR bodies were written to $ARTIFACTS_DIR/pr-bodies before the PRs opened; none may name a
+  # file that is not in the checkout. At least one body must exist.
+  - id: pr-gate
+    depends_on: [pr]
+    bash: |
+      id=$(head -1 "$ARTIFACTS_DIR/story-id")
+      set -- "$ARTIFACTS_DIR"/pr-bodies/*.md
+      [ -f "$1" ] || { echo "no PR body was written to pr-bodies/: the pr step skipped its gate" >&2; exit 1; }
+      for f in "$@"; do python3 .archon/team-rocket/tr.py gate cites "$id" "$f" --repo . || exit 1; done
+
+  - id: report
+    command: team-rocket-report
+    depends_on: [pr-gate]
+    model: medium
+    context: fresh
+
+  - id: retro
+    command: team-rocket-retro
+    depends_on: [report]
+    model: medium
+    context: fresh

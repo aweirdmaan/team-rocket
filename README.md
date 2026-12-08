@@ -2,7 +2,7 @@
 
 > *Prepare for trouble — and make it double-tested.*
 
-A development process for AI coding, packaged as [Archon](https://github.com/coleam00/Archon) workflows. Plan with citations, build in grape-sized tasks, prove the result survives production. Beads holds every decision.
+A development process for AI coding. Plan with citations, build in grape-sized tasks, prove the result survives production. One core, three independent interfaces: [Archon](https://github.com/coleam00/Archon) workflows, a KiroCrew app, a Claude Code plugin. Planning documents live in a story directory; beads holds the work.
 
 ## The team
 
@@ -12,69 +12,144 @@ A development process for AI coding, packaged as [Archon](https://github.com/col
 | **Jessie** | Challenges the plan, then proves the built thing works: runs it, attacks it, checks nothing regressed. Test probes only, never production code. | opus |
 | **James** | Executes. The task tells him what and how. If reality disagrees with the task, he stops and returns it. | sonnet |
 
-The human is in two places: answering the one consolidated question batch during planning, and approving the plan. Everything else runs on its own.
+The human is in two places: answering the one batch of questions during planning, and approving the plan. Everything else runs on its own.
 
-## The workflow
-
-Two workflows, with you between them. Starting the second one is the approval — nothing can be built before you do.
+## Layout
 
 ```
-team-rocket-plan:   ideate → plan            → open questions land on the beads epic
-you:                answer them as a comment on the epic
-team-rocket-implement:  confirm-plan → implement (loop) → verify → fix → confirm → pr → retro
+core/                       the process. Interfaces only add glue.
+  philosophy.md opinions.md failure-modes.md
+  roles/                    meowth, jessie, james
+  steps/                    one canonical prompt per step, with {{TOKENS}}
+  templates/                story, questions, grapes, spec
+  tr/tr.py                  the deterministic half: gates, approval, Jira, loop status
+  render.py                 fills a step's tokens for a host
+interfaces/archon/          workflows (the Archon glue)
+.archon/                    GENERATED from core/ + interfaces/archon/ (python3 scripts/build_archon.py)
+evals/                      Inspect AI: step-prompt evals (tasks.py), shared cases, per-interface prompts
+tests/                      unit tests for tr.py, plus the deterministic gate cases (test_gate_cases.py)
 ```
 
-- **ideate** — story id or description in, beads epic with WHY + WHAT out.
-- **plan** — meowth discovers and drafts with citations, jessie challenges. Ends with the plan draft and one numbered question batch posted on the epic. No tasks exist yet.
-- **confirm-plan** — refuses to run if any question is unanswered. Folds your answers in, persists grape-sized beads tasks, each carrying its spec, file pointers, gates, and verification setup.
-- **implement** — james executes one task per iteration, fresh context each time. Beads is the memory.
-- **verify / fix / confirm** — jessie proves it works and reviews the diff; james addresses findings; jessie confirms. A broken change cannot reach the PR.
-- **pr** — push, open the MR/PR (`glab` or `gh`) with the story and the evidence.
-- **retro** — did the plan hold? Lessons go to beads.
+A step's prompt text exists once, in `core/steps/`. `.archon/` is generated and committed (Archon finds it from the repo root; you install by copying it). Edit `core/`, then `python3 scripts/build_archon.py`; `make validate` fails if `.archon/` drifted.
 
-A second workflow, **team-rocket-harvest**, runs when human review comments land on the MR: it records each comment in beads and files improvement proposals for recurring themes. That is how the process learns.
+## The flow
+
+```
+gather → discover → groom → challenge → reconcile → design → critique → revise → specs → grapes     team-rocket-plan
+   you: answer planning/questions.md, then  python3 .archon/team-rocket/tr.py approve <story>
+approval → handover → implement (loop) → verify → fix → confirm → pr → report → retro    team-rocket-implement
+```
+
+- **gather**: Jira key or description in; a work item (`story.md` with numbered acceptance criteria, the linked Jira and Confluence content saved under `wiki/`) and a beads epic out.
+- **discover / groom**: meowth finds sources through `tr wiki` and `tr path`, reads the wiki and the code, and writes cited findings, decisions and assumptions, then scope and increments. Every decision is DECISION / REASON / EVIDENCE / REJECTED.
+- **challenge / reconcile**: jessie attacks the *understanding* (WHY, WHAT, discovery, scope) before any design exists: she opens every citation, hunts for what was not read, and runs a pre-mortem. meowth answers each finding; a gate reads the answers.
+- **design**: meowth drafts the HOW, with each acceptance criterion mapped to the element that delivers it.
+- **critique / revise**: the same adversary attacks the design. A review that finds nothing must still list what it attacked.
+- **specs / grapes**: behaviours and test cases first (each row covers acceptance criteria); then grape-sized tasks (each pins spec rows). The plan ends here.
+- **approval**: a deterministic gate. It fails while a question is unanswered, when nothing is approved, or when `planning/grapes.md` or anything in `specs/` changed after approval. `tr approve` itself refuses until `tr gate plan` passes.
+
+The machine checks on the plan (`tr gate review`, `tr gate trace`, `tr gate plan`) never take an agent's word that it is done:
+
+- every review finding needs a disposition: `ACCEPTED: <what changed>`, `REJECTED: <evidence>` (never for a BLOCKER), or `ESCALATED: Q<n>` to a question the human must answer;
+- every acceptance criterion is covered by a spec row, every spec row covers a criterion (else it is scope creep), and every spec row is pinned by a grape.
+- **handover**: the approved grapes become beads tasks; the original Jira story is synced.
+- **implement**: james does one grape per iteration, fresh context. A grape reality disagrees with is marked **blocked**, not improvised. When only blocked work is left the story **parks** for a human instead of looping. The loop's own "done" token is a claim: `tr gate build` reads beads and git before anything is verified or shipped (see `core/layout.md`).
+- **verify / fix / confirm**: jessie proves it, james fixes, jessie confirms. A broken change cannot reach the PR.
+- **pr / report / retro**: stacked PRs per grape plus a roll-up, a report of what happened, and what the team learned.
+
+Side workflows: **team-rocket-prove** (opt-in proof of the riskiest assumption), **team-rocket-review** (PR review comments become approvable `R` subtasks; approved ones resolve on the existing PR, `reply-only` means no code), **team-rocket-dev-done** (nothing is owed).
+
+## Layout
+
+```
+<projects-root>/
+  <project>/
+    repos/<repo>/              clones the work is done in
+    work-items/<KEY>/
+      story.md                 WHY and WHAT (numbered acceptance criteria); frontmatter
+      wiki/*.md                localised Confluence / Jira / docs, one page per file, with a summary line
+      planning/                discovery, scope, challenge, design, critique, questions, grapes, approval
+      specs/*.md               the generated behaviours and tests
+```
+
+Every markdown file starts with frontmatter, so a harness can find things without reading them:
+`tr index` (JSON of everything), `tr wiki <KEY> [--grep term]`, `tr path <KEY> <part>`, `tr lint`.
+The format is in [`core/layout.md`](core/layout.md).
 
 ## A grape
 
 A grape is a task one implement iteration finishes: one logical change, 1 to 3 small commits. Planning splits work until everything is a grape.
 
-## Install
+## Where things live
 
-1. Install Archon: `brew install coleam00/archon/archon` (or see [archon.diy](https://archon.diy)). Set `CLAUDE_BIN_PATH` to your Claude Code binary.
-2. Copy this repo's `.archon/` directory into your project root.
+| What | Where |
+|---|---|
+| Work items: `story.md`, `wiki/`, `planning/`, `specs/` | `.team-rocket/projects/<project>/work-items/<KEY>/` (root: `TR_PROJECTS` or `--root`) |
+| Repos the work happens in | `.team-rocket/projects/<project>/repos/<repo>/` |
+| Work state (grapes, review subtasks, blocked, approvals mirrored as comments) | beads |
+| The original story | Jira, synced back by `tr.py jira` |
+
+## Install (Archon)
+
+1. Install Archon: `brew install coleam00/archon/archon` and set `CLAUDE_BIN_PATH` to your Claude Code binary. Install [beads](https://github.com/steveyegge/beads).
+2. Copy this repo's `.archon/` into your project root.
 3. Write the absolute path of your beads database into `.archon/team-rocket/beads-dir` (see `beads-dir.example`).
-4. Check: `archon doctor`, then `archon validate workflows`.
+4. For Jira set `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN`.
+5. Check: `archon doctor`, then `archon validate workflows`.
+6. Archon writes `.archon/artifacts/` and `.archon/logs/` into the project when a workflow runs, and the work items live in `.team-rocket/`. Decide what to commit: the work items are the audit trail, the Archon run files are not (this repo's `.gitignore` lists all three).
 
 ## Run
 
 ```bash
-archon workflow run team-rocket-plan "PROJ-123"        # plan; ends with questions on the epic
-bd comment <epic-id> "1. ...  2. ..."                  # your answers, numbered like the questions
-archon workflow run team-rocket-implement "<epic-id>"      # your approval; builds, verifies, opens the MR
-archon workflow run team-rocket-harvest "<mr-url>"     # after your review comments land
+archon workflow run team-rocket-plan "PROJ-123"      # plan; ends with planning/questions.md + planning/grapes.md
+$EDITOR .team-rocket/projects/<project>/work-items/PROJ-123/planning/questions.md   # your answers
+python3 .archon/team-rocket/tr.py approve PROJ-123   # your approval
+archon workflow run team-rocket-implement "PROJ-123"
+archon workflow run team-rocket-review "<pr-url>"    # after review comments land; rerun after approving R subtasks
+archon workflow run team-rocket-dev-done "PROJ-123"
 ```
 
-Or from Claude Code: *"Use archon to run team-rocket-plan on PROJ-123."*
+## Migrating from v2
 
-## What's inside
+v2 kept a story in `<TR_STORIES>/<KEY>/{story,questions,grapes,approval}.md`. v3 uses the work-item layout above, and `TR_STORIES` is gone.
 
+```bash
+python3 .archon/team-rocket/tr.py migrate <old-stories-dir> --project <project> --dry-run
+python3 .archon/team-rocket/tr.py migrate <old-stories-dir> --project <project>
 ```
-.archon/
-├── workflows/
-│   ├── team-rocket-plan.yaml     # ideate + plan → questions on the epic
-│   ├── team-rocket-implement.yaml    # confirm-plan → implement → verify → pr → retro
-│   └── team-rocket-harvest.yaml  # review comments → memory
-├── commands/team-rocket-*.md     # one file per node: the role and its steps
-└── team-rocket/
-    ├── opinions.md               # how code gets written here (commits, spec-driven, style)
-    ├── philosophy.md             # the lens the rules fall out of
-    ├── failure-modes.md          # named smells, one line + minimal bad/good pair each
-    └── beads-dir.example         # points bd at your workspace database
+
+Each story keeps its beads epic, external id, questions and grapes and lands in `planning`. The v2 `approval.md` is dropped because it hashed only `grapes.md`: add `AC` ids, a `specs/spec.md` with a Covers column and `- Spec:` lines on the grapes, then `tr gate plan <KEY>` and `tr approve <KEY>`.
+
+## Story status
+
+`draft -> planning -> approved -> building -> done`, moved only by the tool: `tr approve` sets `approved` (after the plan gate), `tr set <KEY> status building` needs an intact approval, `done` needs the dev-done gate. Editing `grapes.md` or `specs/` after approval makes the next `gate approval` drop the story back to `planning`. The workflows do these steps; agents never hand-edit `status`.
+
+## Reviewer independence
+
+The three amigos (`amigo-product`, `amigo-dev`, `amigo-test`) read the finished plan on `@reviewer`, and every grape is reviewed by `@verifier` before it may close. `verify` and `confirm` review code the same way: they run on `@verifier` (claude/opus), `implement` and `fix` on Archon's `medium` tier, and the same test enforces it. `challenge` and `critique` run in a fresh context, so they never see the author's reasoning, and on the `@reviewer` alias, so not on the author's model. The authors use Archon's `large` tier (claude/opus by default); `.archon/config.yaml` defines `@reviewer` as claude/sonnet. `tests/test_reviewer_independence.py` fails if the two ever resolve to the same model.
+
+A different model version still shares much of its training. For blind spots that differ more, point the alias at another provider: `archon ai alias set @reviewer <provider> <model>`. If your project already has a `.archon/config.yaml`, merge the `aliases:` block into it instead of overwriting.
+
+## How the team learns
+
+`retro` records what the plan got wrong. `review` quotes every human review comment as a subtask and files recurring themes as proposals to change `opinions.md`, `failure-modes.md` or a step. Proposals are reviewed by a human before they land.
+
+## Develop
+
+```bash
+make validate                          # drift check, unit tests, YAML, shellcheck, archon validators
+python3 scripts/build_archon.py        # regenerate .archon/ after editing core/
+python3 -m unittest discover -s tests   # tr.py unit tests + the 16 gate cases on every copy of tr.py (no model, no key)
+
+# Step-prompt evals (Inspect AI, Python 3.10+, a model you choose, your provider's key): see evals/README.md
+cd evals && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+.venv/bin/inspect eval tasks.py@steps --model <provider/model> [-T step=challenge] [-T split=dev] [-T epochs=3]
+.venv/bin/inspect view                 # the local viewer
 ```
 
 ## Requirements
 
 - [Archon](https://github.com/coleam00/Archon) with Claude Code
-- [beads](https://github.com/steveyegge/beads) (`bd`) — the decision and task memory
-- `glab` or `gh` for the PR node
-- A git remote with a default branch the workflow stays off (Archon isolates every run in its own worktree and branch)
+- [beads](https://github.com/steveyegge/beads) (`bd`)
+- `glab` or `gh` for the PR step
+- Python 3.9+ for `tr.py` (stdlib only)

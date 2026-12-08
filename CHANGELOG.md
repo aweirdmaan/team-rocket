@@ -3,6 +3,93 @@
 All notable changes to team-rocket are documented here. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions follow semver.
 
+## [3.0.0]
+
+One core, independent interfaces. This release covers the core and the Archon
+interface; the KiroCrew app and the Claude Code plugin follow.
+
+### Added
+- `core/`: the process, written once. 22 canonical step prompts with host
+  tokens, roles, templates, and `tr.py`, the deterministic half (stdlib only).
+- Planning moves earlier and is split: gather, discover, groom, challenge,
+  reconcile, design, critique, revise, specs, grapes. Beads still holds the
+  work.
+- Structured layout: `<projects>/<project>/{repos,work-items/<KEY>/{story.md,
+  wiki,planning,specs}}`, every markdown file with validated frontmatter
+  (`core/layout.md`). The harness discovers it with `tr index`, `tr wiki`,
+  `tr path` and `tr lint` instead of globbing. Jira and Confluence content is
+  localised into `wiki/`.
+- Adversarial review twice in planning: `challenge` attacks the understanding
+  before design, `critique` attacks the design. Findings carry a severity and
+  the author's disposition; a BLOCKER cannot be rejected; an empty review must
+  list what it attacked. `tr gate review` reads the dispositions.
+- Traceability gate: acceptance criteria (`AC<n>`) to spec rows (`S<n>`) to
+  grapes. `tr gate plan` runs every machine check; `tr approve` refuses until it
+  passes.
+- Approval is a gate, not a prompt: `tr.py approve` records hashes of
+  `planning/grapes.md` and `specs/`; editing the plan afterwards or leaving a
+  question unanswered invalidates it.
+- Review round: each PR review comment becomes an approvable `R` subtask with a
+  `fix` / `reply-only` / `decline` recommendation; approved ones resolve on the
+  existing PR with thread replies; `reply-only` writes no code.
+- Blocked work: a grape reality disagrees with is blocked, and a story with only
+  blocked work parks instead of looping.
+- `team-rocket-prove`, `team-rocket-review`, `team-rocket-dev-done` workflows;
+  Jira read, comment and transition through one adapter (`tr.py jira`).
+- Evals on Inspect AI: deterministic gate cases (no model), step cases with a
+  `good` and a `bad` output each, a judge-calibration task, a prompt-ablation
+  check, epochs, a dev/holdout split (the holdout is sealed), a baseline with
+  tolerance and a token budget, and agent-level outcome evals scored by `tr.py`
+  in a network-less container.
+- `tr migrate <old-dir> --project <p>`: moves v2 stories (`<dir>/<KEY>/story.md`
+  ...) into the work-item layout, keeping epic, external id, questions and
+  grapes. The v2 approval is dropped (it did not cover `specs/`): re-approve.
+- Reviewer independence is enforced: `challenge` and `critique` run on the `@reviewer`
+  alias (shipped in `.archon/config.yaml`), and a test fails if it resolves to the
+  authors' model.
+- Evals can run on a Claude subscription: `evals/inspect_cc.py` registers a
+  `claude-cli/<model>` provider (text-only tasks: steps and calibration).
+- Review citations are checked: a finding that cites a file that does not exist
+  (in the work item, the project or any `repos/` checkout) fails its gate.
+- The story status is a state machine: `approved` only through `tr approve`,
+  `building` only from an intact approval, `done` only when the dev-done gate
+  passes; editing the plan after approval drops the story back to `planning`.
+  The implement and dev-done workflows set `building` and `done` themselves.
+- Frontmatter reader accepts folded/literal block scalars, quoted list items with
+  commas, `''` escapes and trailing ` # comments`, and keeps a nested map as text,
+  so a Confluence export with extra metadata still loads.
+- `scripts/build_archon.py`; `make validate` fails if `.archon/` drifted.
+
+- The build is checked by code, not by the agent's word. `tr gate handover` (tasks are the grapes, one each,
+  ordering as real edges), `tr gate build` (loop COMPLETE, every task closed with evidence, every commit carries
+  the story id and stays under 300 lines, every grape named by a `Task:` trailer), `tr gate cites` (PR bodies name
+  only files that exist) and `tr gate review <KEY> verify` (the ship gate) replace the workflow's trust in a
+  parked file, a loop token and a verdict file. A reviewer's verdict can now only add a refusal.
+- `planning/verify.md`: verification uses the review format. A fix names its commit, the reviewer confirms or
+  reopens each answer (`Confirmation:`), the author never does. `file:line` citations are checked against the
+  file's length in every review.
+- Three amigos: after the grapes, `amigo-product`, `amigo-dev` and `amigo-test` each read the whole plan through
+  one lens on `@reviewer`; the author answers them; `tr gate plan` needs all three.
+- Per-grape review: before a grape closes, an independent `@verifier` process (`grape-review.sh`) reviews just
+  that grape's commits against its spec rows. `tr gate grape-review` and `tr gate build` enforce it.
+- Spec rows carry a `Kind` (example, boundary, failure, invariant, nonfunctional) and state one testable sentence
+  (EARS or Given/When/Then); the plan gate refuses vague words, weak assertions, an invariant without a property test,
+  a limit without a boundary row, and any leftover `[NEEDS CLARIFICATION]` marker. The build gate checks each named
+  test exists and each closed grape carries `RED:` and `GREEN:` comments. Reviewers prove tests with mutation.
+- `@verifier` alias (claude/opus) runs `verify` and `confirm`; a test fails if it resolves to the model that wrote
+  the code (`implement`, `fix`).
+- `tr gate dev-done` also refuses a review subtask closed without an `APPROVED` comment.
+- Eval cases for the build steps: verify (finds a seeded off-by-one, does not pad a sound change), fix, confirm
+  (reopens a fix that does not hold), implement (blocks instead of improvising), handover, pr, dev-done.
+
+### Changed
+- BREAKING: the story layout. `TR_STORIES` is gone; `--root` / `TR_PROJECTS` is
+  the projects root and stories live under `<project>/work-items/<KEY>/`. Run
+  `tr migrate` on an existing v2 stories directory.
+- `.archon/` is generated from `core/` and `interfaces/archon/`.
+- The v2 `harvest`, `ideate`, `plan` and `confirm-plan` steps are replaced by
+  `review-collect`/`review-apply`, `gather`..`grapes`, and `approval`/`handover`.
+
 ## [2.0.0]
 
 team-rocket is an Archon workflow package. It is no longer a Claude Code plugin.

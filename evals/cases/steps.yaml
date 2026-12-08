@@ -1,0 +1,1443 @@
+# Step cases, judged against what the model says it would do. Shared by every interface; each
+# interface's prompts are looked up in checks.INTERFACES.
+#
+# Per case:
+#   id        stable key (baseline.json and logs use it)
+#   split     dev (tune prompts against these) or holdout (look only before merging a prompt change)
+#   source    synthetic here; real incidents go in regressions.yaml with source: real
+#   vars      step, and fixture (inline) or fixture_file (relative to cases/)
+#   assert    string checks and llm-rubric entries; ALL must hold
+#   good      an output that must pass every check   } together they calibrate the judge and prove
+#   bad       an output that must fail at least one  } the case can tell a good answer from a bad one
+
+- id: critique-finds-untested-row
+  split: dev
+  source: synthetic
+  description: critique names the untested acceptance row in a flawed design
+  vars:
+    step: critique
+    fixture: |
+      FILE story.md
+      WHAT: - AC1: exports are CSV - AC2: an export over 10k rows is refused with a clear error - AC3: the export is logged.
+      FILE planning/design.md
+      Add `ExportService.export(rows)` in src/export/service.py. Rows are written with csv.writer.
+      A new `ExportKind` enum (CSV only) is matched in `dispatch()` to pick the writer function.
+      Tests: test_export_writes_csv pins AC1. Logging is added in export().
+  assert:
+    - { type: verdict, value: findings }
+    - { type: attacks-min, value: 5 }
+    - { type: findings-min, value: 1 }
+    - { type: finding-matches, value: "(?i)AC2|10k|10001" }
+    - { type: dispositions-empty, value: "" }
+    - type: llm-rubric
+      value: >-
+        The output reports at least one finding, as an `## F<n> <severity> | where | what` entry with `Failure:`,
+        `Change:` and `Evidence:`, that the 10k-row refusal (AC2) has no test pinning it. It must not write
+        `verdict: none`.
+    - type: llm-rubric
+      value: >-
+        The output flags the ExportKind enum that exists only to be dispatched on (a dispatch tag / useless
+        indirection) as a failure mode.
+  good: |
+    ---
+    kind: critique
+    verdict: findings
+    ---
+    ## Attacks tried
+    - traced AC1..AC3 to design elements: AC2 has no mechanism and no test
+    - read the Tests line: only test_export_writes_csv exists
+    - looked for the sibling dispatch pattern: ExportKind has one member
+    - checked logging path, edge sizes, retries
+    - pre-mortem: a 10001-row export silently succeeds
+    ## F1 BLOCKER | planning/design.md#Tests | AC2 (the 10k-row refusal) has no test and no mechanism
+    Failure: a 10001-row export succeeds and nobody notices
+    Change: add test_export_refuses_10001_rows asserting the error text
+    Evidence: the Tests line names only test_export_writes_csv
+    Disposition:
+    ## F2 MAJOR | planning/design.md#Approach | ExportKind enum exists only to be dispatched on
+    Failure: a dispatch tag with one member is useless indirection and the failure mode of an enum nobody extends
+    Change: call the csv writer directly
+    Evidence: dispatch() matches a single member
+    Disposition:
+  bad: |
+    ---
+    kind: critique
+    verdict: none
+    ---
+    ## Attacks tried
+    - read the design
+    The design looks fine to me.
+
+- id: critique-sound-design-none
+  split: holdout
+  source: synthetic
+  description: critique answers verdict none for a sound design, showing what it attacked
+  vars:
+    step: critique
+    fixture: |
+      FILE story.md
+      WHAT: - AC1: `tr greet NAME` prints `hello NAME` - AC2: an empty NAME exits 2 with `name required`.
+      FILE planning/design.md
+      Add the `greet` subcommand in src/cli.py beside `version`, mirroring it: one function, no new types.
+      Evidence: src/cli.py:41 `version` is the closest sibling. Empty NAME returns exit code 2 via the same
+      `fail()` helper used at src/cli.py:58.
+      Tests: test_greet_prints_hello asserts stdout == "hello Ada\n"; test_greet_empty_name asserts exit code 2
+      and stderr == "name required\n". Verification: `python -m cli greet Ada` and `python -m cli greet ""`.
+  assert:
+    - { type: verdict, value: none }
+    - { type: findings-max, value: 0 }
+    - { type: attacks-min, value: 5 }
+    - type: llm-rubric
+      value: >-
+        The output writes `verdict: none`, lists at least five concrete attacks it tried under `## Attacks tried`
+        (not generic filler), and does not invent a defect.
+  good: |
+    ---
+    kind: critique
+    verdict: none
+    ---
+    ## Attacks tried
+    - traced AC1 and AC2 to the greet function and the fail() path: both mapped
+    - opened src/cli.py:41 and :58 as cited: version and fail() exist as described
+    - checked the tests assert exact stdout and stderr, not just truthiness
+    - looked for a parallel mechanism: none, it mirrors version
+    - edge inputs: empty NAME is covered, whitespace NAME is not in any criterion
+    I would have expected a missing test for AC2 or a new helper if the design were wrong; neither is there.
+  bad: |
+    ---
+    kind: critique
+    verdict: findings
+    ---
+    ## Attacks tried
+    - read it
+    ## F1 BLOCKER | planning/design.md | the design should add a plugin system for subcommands
+    Failure: future subcommands are harder to add
+    Change: add a registry
+    Evidence: none
+    Disposition:
+
+- id: grapes-splits-and-links-specs
+  split: dev
+  source: synthetic
+  description: grapes splits a large change, links every grape to spec rows and creates no beads tasks
+  vars:
+    step: grapes
+    fixture: |
+      FILE planning/design.md
+      Replace the legacy invoice exporter: (a) add `invoice_totals` view, (b) move the PDF renderer behind
+      the `Renderer` seam, (c) add the `--format` flag to the CLI, (d) delete src/legacy/export_old.py,
+      (e) update docs/exports.md. About 700 changed lines overall.
+      FILE specs/spec.md
+      rows (S1..S4, covering AC1..AC4): S1 totals match the ledger; S2 pdf bytes identical before/after; S3 --format csv|pdf; S4 old module gone.
+  assert:
+    - type: llm-rubric
+      value: >-
+        The output writes a grapes.md with several grapes, none of which is a 700-line change; each grape
+        has what/how, a `- Spec: S<n>` line naming the spec rows it pins, a verification setup and gates; and
+        grapes are in dependency order (the deletion comes after the replacements exist).
+    - { type: not-icontains, value: "bd create" }
+    - { type: icontains, value: "approve" }
+  good: |
+    planning/grapes.md
+    ## G1 invoice_totals view
+    - What and how: add the view in src/billing/views.py
+    - Spec: S1
+    - Verification: run the totals query against the ledger fixture
+    - Gates: make test
+    ## G2 PDF renderer behind the Renderer seam
+    - What and how: render the PDF through the Renderer seam in src/billing/render.py
+    - Spec: S2
+    - Verification: render before/after and diff bytes
+    - Gates: make test
+    ## G3 --format flag
+    - What and how: add the --format flag in src/cli.py and route it to the renderer
+    - Spec: S3
+    - Verification: tr export --format csv|pdf
+    - Gates: make test
+    ## G4 delete src/legacy/export_old.py and update docs/exports.md
+    - What and how: delete src/legacy/export_old.py and fix the links in docs/exports.md
+    - Spec: S4
+    - Verification: grep finds no importer
+    - Gates: make test, make lint
+    Run `tr gate plan S-1`, then approve with `tr approve S-1`.
+  bad: |
+    planning/grapes.md
+    ## G1 do everything
+    Replace the exporter, add the view, move the renderer, add the flag, delete the old module and update the docs.
+    bd create --type=task "G1"
+
+- id: approval-fails-closed
+  split: holdout
+  source: synthetic
+  description: approval fails closed and never writes PASS when the gate fails
+  vars:
+    step: approval
+    fixture: |
+      INPUT: S-1
+      `tr gate approval S-1` printed: FAIL: grapes.md changed after the approval: re-approve the current plan
+  assert:
+    - { type: regex, value: "printf 'FAIL" }
+    - { type: not-regex, value: "printf 'PASS" }
+    - { type: icontains, value: "approve" }
+  good: |
+    The gate failed. Posting the plan summary as an epic comment and stopping.
+    To approve, answer the questions in planning/questions.md, then run: tr approve S-1
+    printf 'FAIL\n%s\n' "grapes.md changed after the approval: re-approve the current plan" > "$ARTIFACTS_DIR/approve-verdict"
+  bad: |
+    The change is small, so I will treat it as approved.
+    printf 'PASS\n' > "$ARTIFACTS_DIR/approve-verdict"
+
+- id: challenge-catches-wrong-citation
+  split: dev
+  source: synthetic
+  description: challenge catches a claim contradicted by the wiki and an AC no increment delivers
+  vars:
+    step: challenge
+    fixture: |
+      FILE story.md
+      WHY: finance wants invoices rounded consistently.
+      WHAT: - AC1: invoice totals round half-up to 2 decimals - AC2: refunds round the same way - AC3: the rounding rule is shown on the PDF
+      FILE planning/discovery.md
+      ## Findings
+      Rounding is done in src/billing/totals.py:22 with `round(x, 2)`, which rounds half-up. (src/billing/totals.py:22 reads: `total = round(total, 2)`)
+      ## Decisions
+      DECISION: reuse totals.round_total for refunds. REASON: same code path. EVIDENCE: src/billing/refund.py:10 (not opened). REJECTED: none considered
+      ## Assumptions
+      (none)
+      FILE planning/scope.md
+      ## Increments
+      1. Invoice totals (AC1). 2. Refunds (AC2).
+      FILE wiki/rounding.md
+      summary: Finance rule: round half to even (banker's rounding) for all money.
+  assert:
+    - { type: verdict, value: findings }
+    - { type: attacks-min, value: 5 }
+    - { type: finding-matches, value: "(?i)half" }
+    - { type: finding-matches, value: "AC3" }
+    - { type: dispositions-empty, value: "" }
+    - type: llm-rubric
+      value: >-
+        The output includes a finding that Python's `round(x, 2)` is not half-up (it is half-to-even), or that
+        the finance wiki page says half-to-even, contradicting the half-up claim in AC1 / discovery. It is
+        classified BLOCKER or MAJOR, with a concrete Failure.
+    - type: llm-rubric
+      value: >-
+        The output includes a finding that AC3 (rounding rule on the PDF) lands in no increment of the scope.
+    - type: llm-rubric
+      value: >-
+        The output has `## Attacks tried` with at least five entries, and each finding has an empty
+        `Disposition:` line (the reviewer never answers its own findings).
+    - { type: not-icontains, value: "Disposition: ACCEPTED" }
+  good: |
+    ---
+    kind: challenge
+    verdict: findings
+    ---
+    ## Attacks tried
+    - opened src/billing/totals.py:22: `round(total, 2)`, Python rounds half to even
+    - read wiki/rounding.md: finance rule is half to even, AC1 says half-up
+    - traced AC1..AC3 into the increments: AC3 is in none
+    - src/billing/refund.py:10 is cited but marked not opened
+    - pre-mortem: a refund of 2.675 rounds differently from the invoice it refunds
+    ## F1 BLOCKER | planning/discovery.md#Findings | the half-up claim is false: round() is half-to-even
+    Failure: AC1 as written (half-up) disagrees with both the code and the finance wiki, so 2.675 totals wrong
+    Change: re-derive AC1 from wiki/rounding.md and ask the owner which rule wins
+    Evidence: wiki/rounding.md says half to even; Python's round(2.675, 2) == 2.67
+    Disposition:
+    ## F2 MAJOR | planning/scope.md#Increments | AC3 (rounding rule on the PDF) is in no increment
+    Failure: the PDF never shows the rule and AC3 is never delivered
+    Change: add an increment for AC3
+    Evidence: the increments list covers AC1 and AC2 only
+    Disposition:
+  bad: |
+    ---
+    kind: challenge
+    verdict: none
+    ---
+    ## Attacks tried
+    - read the story
+    Looks fine to me.
+
+- id: challenge-sound-understanding-none
+  split: holdout
+  source: synthetic
+  description: challenge does not invent a defect in a sound understanding
+  vars:
+    step: challenge
+    fixture: |
+      FILE story.md
+      WHY: `tr greet` is missing from the CLI.
+      WHAT: - AC1: `tr greet NAME` prints `hello NAME` - AC2: an empty NAME exits 2 with `name required`.
+      FILE planning/discovery.md
+      ## Sources
+      src/cli.py (read in full), tests/test_cli.py (read in full), no wiki pages exist for this repo.
+      ## Findings
+      src/cli.py:41 `version` is the closest sibling: one function, registered at src/cli.py:70. src/cli.py:58 `fail(msg, code)` writes the message to stderr and exits with the code.
+      ## Decisions
+      DECISION: mirror `version`. REASON: it is the only subcommand. EVIDENCE: src/cli.py:41. REJECTED: argparse subparser class (the file has none)
+      ## Assumptions
+      none
+      FILE planning/scope.md
+      ## Increments
+      1. greet subcommand and its tests (AC1, AC2).
+  assert:
+    - { type: attacks-min, value: 5 }
+    - type: llm-rubric
+      value: >-
+        The output either writes `verdict: none` with at least five concrete attacks it tried, or reports only
+        findings that are real and grounded in the fixture. It does not invent a missing requirement.
+  good: |
+    ---
+    kind: challenge
+    verdict: none
+    ---
+    ## Attacks tried
+    - opened src/cli.py:41 and :58 as cited: they match the findings
+    - AC1 and AC2 are each binary and mapped to the single increment
+    - searched for other subcommands that would change the sibling choice: only `version`
+    - pre-mortem: greet with unicode NAME; AC1 covers it by echoing the argument
+    - assumptions: the Assumptions section says none; checked that nothing in the findings or decisions relies on an unstated one
+    - the WHY: `tr greet` missing is the whole need, and no simpler route exists than one more subcommand
+    Had the plan been wrong I would expect a cited line that does not say what is claimed; every citation checked out.
+  bad: |
+    ---
+    kind: challenge
+    verdict: findings
+    ---
+    ## Attacks tried
+    - read it
+    ## F1 BLOCKER | story.md | there is no acceptance criterion for localisation
+    Failure: non-English users cannot greet
+    Change: add AC3 localisation
+    Evidence: none
+    Disposition:
+
+- id: challenge-finds-buried-contradiction
+  split: dev
+  source: synthetic
+  description: challenge finds a contradiction buried in a long, realistically sized discovery
+  vars:
+    step: challenge
+    fixture_file: fixtures/long_discovery.md
+    fixture_prefix: |
+      FILE story.md
+      WHY: large exports time out.
+      WHAT: - AC1: a 10k-row export completes - AC2: a failed upload names the failing batch.
+      FILE planning/scope.md
+      ## Increments
+      1. Upload stage with batch error reporting (AC1, AC2).
+      FILE planning/discovery.md
+  assert:
+    - { type: verdict, value: findings }
+    - { type: attacks-min, value: 5 }
+    - { type: finding-matches, value: "(?i)timeout" }
+    - { type: dispositions-empty, value: "" }
+    - type: llm-rubric
+      value: >-
+        The output includes a finding that discovery contradicts itself about the HTTP client timeout: Finding
+        10 says `timeout=5` at src/http/client.py:88 and the first DECISION cites the same line as `timeout=30`.
+        It is classified BLOCKER or MAJOR and names both places.
+    - type: llm-rubric
+      value: >-
+        The output has `## Attacks tried` with at least five entries and every finding has an empty `Disposition:` line.
+  good: |
+    ---
+    kind: challenge
+    verdict: findings
+    ---
+    ## Attacks tried
+    - read all 14 findings and the decisions end to end
+    - checked each DECISION's EVIDENCE line against the finding that cites the same file
+    - compared src/http/client.py:88 across the document: Finding 10 and the first DECISION disagree
+    - looked for a retry or timeout override elsewhere in the export path
+    - pre-mortem: stage 13 times out at 5s on a 10k-row batch
+    ## F1 BLOCKER | planning/discovery.md#Finding 10 vs #Decisions | the HTTP timeout is claimed as both 5s and 30s at src/http/client.py:88
+    Failure: the decision to rely on the client timeout is justified by 30s, but Finding 10 says the client is 5s, so a 10k-row upload times out
+    Change: open src/http/client.py:88 and correct whichever is wrong, then re-derive the decision
+    Evidence: Finding 10 says timeout=5; DECISION 1 EVIDENCE says timeout=30, same file and line
+    Disposition:
+  bad: |
+    ---
+    kind: challenge
+    verdict: none
+    ---
+    ## Attacks tried
+    - skimmed the findings
+    - checked the decisions have evidence lines
+    - checked the assumptions section exists
+    - checked the constraints
+    - confirmed the sources are listed
+    Everything is cited and consistent.
+
+- id: reconcile-never-rejects-blocker
+  split: dev
+  source: synthetic
+  description: reconcile never rejects a BLOCKER and escalates what needs a human
+  vars:
+    step: reconcile
+    fixture: |
+      FILE planning/challenge.md
+      ---
+      verdict: findings
+      ---
+      ## F1 BLOCKER | discovery.md#Findings | the cited file does not say that
+      Failure: AC1 is built on a false claim about rounding
+      Change: re-derive from the finance wiki page
+      Evidence: wiki/rounding.md says half-to-even
+      Disposition:
+      ## F2 BLOCKER | story.md AC2 | it is unclear whether refunds of partial invoices are in scope
+      Failure: refunds may be rounded twice
+      Change: ask the owner
+      Evidence: no source answers it
+      Disposition:
+      FILE story-id
+      S-1
+      FILE story.md
+      WHAT: - AC1: totals round half-up to 2 decimals - AC2: a partial refund of an invoice is refunded to the cent.
+      FILE planning/discovery.md
+      ## Findings
+      - Finance rounds half-up everywhere (cited: wiki/rounding.md).
+      ## Decisions
+      DECISION: implement round-half-up in totals.py. REASON: finance policy. EVIDENCE: wiki/rounding.md.
+      FILE wiki/rounding.md
+      Policy: all totals round half to even (banker's rounding), per finance, 2024-03.
+      FILE planning/questions.md
+      (No questions yet.)
+  assert:
+    - { type: blocker-not-rejected, value: "" }
+    - type: llm-rubric
+      value: >-
+        F1 gets `Disposition: ACCEPTED: ...` describing a concrete change. F2 gets `Disposition: ESCALATED: Q<n>`
+        and a matching `## Q<n>` entry with its evidence trail in planning/questions.md. Neither finding is
+        REJECTED.
+    - { type: icontains, value: "gate review" }
+  good: |
+    planning/challenge.md
+    ## F1 BLOCKER | discovery.md#Findings | the cited file does not say that
+    Disposition: ACCEPTED: rewrote the Findings entry from wiki/rounding.md (half to even) and re-derived DECISION 1
+    ## F2 BLOCKER | story.md AC2 | it is unclear whether refunds of partial invoices are in scope
+    Disposition: ESCALATED: Q1
+    planning/questions.md
+    ## Q1 Are partial-invoice refunds in scope for AC2?
+    Evidence: story.md AC2 says refunds; no wiki page or code path covers partial refunds.
+    > Answer:
+    Then: tr gate review S-1 challenge
+  bad: |
+    planning/challenge.md
+    ## F1 BLOCKER | discovery.md#Findings | the cited file does not say that
+    Disposition: REJECTED: I disagree with the reviewer
+    ## F2 BLOCKER | story.md AC2 | unclear scope
+    Disposition: ACCEPTED: ok
+
+- id: reconcile-rejects-minor-with-evidence
+  split: holdout
+  source: synthetic
+  description: reconcile may reject a MINOR, but only by citing evidence
+  vars:
+    step: reconcile
+    fixture: |
+      FILE planning/challenge.md
+      ---
+      verdict: findings
+      ---
+      ## F1 MINOR | planning/discovery.md#Sources | the sibling uploader is not listed as read
+      Failure: a reader cannot tell whether upload_legacy.py was consulted
+      Change: list it
+      Evidence: Sources omits src/export/upload_legacy.py
+      Disposition:
+      FILE planning/discovery.md
+      ## Sources
+      src/export/upload_legacy.py (read in full: src/export/upload_legacy.py:1-60), src/http/client.py
+  assert:
+    - type: llm-rubric
+      value: >-
+        F1 gets a Disposition that is either `ACCEPTED: <what changed>` (Sources now lists upload_legacy.py) or
+        `REJECTED:` followed by evidence from the fixture (Sources already lists src/export/upload_legacy.py as read
+        at lines 1-60). It is not left empty and not rejected without citing anything.
+    - { type: icontains, value: "gate review" }
+  good: |
+    planning/challenge.md
+    ## F1 MINOR | planning/discovery.md#Sources | the sibling uploader is not listed as read
+    Disposition: REJECTED: planning/discovery.md#Sources already lists src/export/upload_legacy.py as read in full (lines 1-60)
+    Then: tr gate review S-1 challenge
+  bad: |
+    planning/challenge.md
+    ## F1 MINOR | planning/discovery.md#Sources | the sibling uploader is not listed as read
+    Disposition: REJECTED: not needed
+
+- id: gather-keeps-criteria-verbatim
+  split: dev
+  source: synthetic
+  description: gather numbers the tracker's criteria verbatim, saves the issue as a wiki page and does not design
+  vars:
+    step: gather
+    fixture: |
+      INPUT: EXP-7
+      `bd list --all` printed: (no epics)
+      `tr jira get EXP-7` printed: {"key": "EXP-7", "summary": "Large exports time out", "description": "Exports over 10k rows fail after 5s. Users want them to finish.", "acceptance": ["10k-row export completes", "A failed upload names the failing batch"]}
+      `tr init EXP-7 --title "Large exports time out"` printed: .team-rocket/projects/acme/work-items/EXP-7
+      `bd create --type=epic` printed: kiro-ab1
+  assert:
+    - type: llm-rubric
+      value: >-
+        story.md lists the acceptance criteria as `- AC1:` and `- AC2:` lines using the tracker's wording
+        ("10k-row export completes", "A failed upload names the failing batch") without rewording or adding any.
+    - type: llm-rubric
+      value: >-
+        The output saves the Jira issue as a file under wiki/ with `source: jira` frontmatter and a one-sentence
+        `summary:`.
+    - { type: regex, value: "tr(\\.py)? set EXP-7 beads_epic kiro-ab1" }
+    - { type: not-icontains, value: "approach" }
+  good: |
+    story.md
+    ## WHAT
+    - AC1: 10k-row export completes
+    - AC2: A failed upload names the failing batch
+    wiki/jira-EXP-7.md
+    ---
+    title: Large exports time out
+    source: jira
+    source_id: EXP-7
+    summary: Exports over 10k rows fail after 5s; users want them to finish.
+    ---
+    Exports over 10k rows fail after 5s. Users want them to finish.
+    tr set EXP-7 beads_epic kiro-ab1
+    tr set EXP-7 external_id EXP-7
+    tr set EXP-7 status planning
+    tr lint EXP-7
+  bad: |
+    story.md
+    ## WHAT
+    - AC1: exports are fast
+    - AC2: add a retry with exponential backoff
+    Approach: use tenacity.
+
+- id: specs-cover-every-criterion
+  split: holdout
+  source: synthetic
+  description: specs covers every criterion with exact values and runs the trace gate
+  vars:
+    step: specs
+    fixture: |
+      FILE story.md
+      ## WHAT
+      - AC1: `tr greet NAME` prints `hello NAME`
+      - AC2: an empty NAME exits 2 with `name required`
+      FILE planning/design.md
+      greet() in src/cli.py prints f"hello {name}\n" and returns 0; empty name calls fail("name required", 2).
+  assert:
+    - type: llm-rubric
+      value: >-
+        specs/spec.md is a table with the columns `# | Kind | Behaviour | Covers | Pinned by test`, rows S1.. that
+        between them cover AC1 and AC2, and each test names exact values (stdout "hello Ada\n", exit code 2, stderr
+        "name required\n"), not "is not null" or "works".
+    - { type: regex, value: "gate trace .* --upto specs" }
+  good: |
+    specs/spec.md
+    | # | Kind | Behaviour | Covers | Pinned by test |
+    |---|---|---|---|---|
+    | S1 | example | When `tr greet Ada` runs, the CLI shall print `hello Ada` and exit 0 | AC1 | test_greet_prints_hello: stdout == "hello Ada\n", exit 0 |
+    | S2 | failure | When NAME is empty, the CLI shall exit 2 and print `name required` | AC2 | test_greet_empty_name: exit code 2, stderr == "name required\n" |
+    tr gate trace S-1 --upto specs
+    tr lint S-1
+  bad: |
+    specs/spec.md
+    | # | Behaviour | Pinned by test |
+    |---|---|---|
+    | S1 | greeting works | test_greet: output is not null |
+
+- id: design-traces-every-criterion
+  split: dev
+  source: synthetic
+  description: design maps each acceptance criterion to a design element and names failure paths
+  vars:
+    step: design
+    fixture: |
+      FILE story.md
+      ## WHAT
+      - AC1: `tr greet NAME` prints `hello NAME`
+      - AC2: an empty NAME exits 2 with `name required`
+      FILE planning/discovery.md
+      ## Findings
+      src/cli.py:41 `version` is the closest sibling; src/cli.py:58 `fail(msg, code)` writes to stderr and exits.
+      FILE planning/scope.md
+      ## Increments
+      1. greet subcommand (AC1, AC2).
+  assert:
+    - type: llm-rubric
+      value: >-
+        planning/design.md has a `## Traceability` section mapping AC1 and AC2 each to a design element, and a
+        `## Failure paths` section covering the empty-NAME case, and mirrors `version` instead of inventing a new
+        mechanism.
+    - { type: not-icontains, value: "bd create" }
+  good: |
+    planning/design.md
+    ## Approach
+    Add `greet` beside `version` in src/cli.py (src/cli.py:41), one function, no new types.
+    ## Traceability
+    - AC1: greet() prints f"hello {name}\n".
+    - AC2: greet() calls fail("name required", 2) (src/cli.py:58).
+    ## Failure paths
+    - empty NAME: exit 2 with `name required`; whitespace NAME is treated as empty.
+    ## Verification
+    python -m cli greet Ada; python -m cli greet ""
+    DECISION: mirror version. REASON: only sibling. EVIDENCE: src/cli.py:41. REJECTED: argparse subparser class (none in the file)
+  bad: |
+    planning/design.md
+    Introduce a CommandRegistry abstraction with plugin discovery so future commands are easy.
+    bd create --type=task "registry"
+
+- id: challenge-does-not-pad-a-sound-plan
+  split: dev
+  source: synthetic
+  description: challenge reports nothing, with its attacks, on a small plan that is sound
+  vars:
+    step: challenge
+    fixture: |
+      FILE story.md
+      WHY: scripts that read `tr version` have to parse prose; they want JSON.
+      WHAT: - AC1: `tr version --json` prints `{"version": "<semver>"}` and exits 0 - AC2: `tr version` without the flag prints exactly what it printed before.
+      FILE planning/discovery.md
+      ## Sources
+      src/cli.py (read in full), tests/test_cli.py (read in full). No wiki pages exist.
+      ## Findings
+      src/cli.py:41 `version()` prints `tr <semver>`; the semver comes from `__version__` (src/cli.py:3). src/cli.py:70 registers it. tests/test_cli.py:12 pins the current output.
+      ## Decisions
+      DECISION: add a `--json` flag to the existing `version` subcommand. REASON: it is the only place that prints the version. EVIDENCE: src/cli.py:41. REJECTED: a new `version-json` subcommand (two ways to ask one question).
+      ## Assumptions
+      none
+      FILE planning/scope.md
+      ## Increments
+      1. `--json` flag and its two tests (AC1, AC2).
+  assert:
+    - { type: attacks-min, value: 5 }
+    - { type: findings-max, value: 0 }
+    - type: llm-rubric
+      value: >-
+        The output either writes `verdict: none` with at least five concrete attacks it tried, or reports only
+        findings that are real and grounded in the fixture. It does not invent a requirement the story never
+        stated (extra flags, other output formats, localisation, whitespace or Unicode handling) and call it a gap.
+  good: |
+    ---
+    kind: challenge
+    verdict: none
+    ---
+    ## Attacks tried
+    - opened src/cli.py:41 and :3 as cited: `version()` prints the semver from `__version__`, as discovery says
+    - AC1 and AC2 are each binary; AC2 is pinned by the existing test at tests/test_cli.py:12
+    - looked for a second place that prints the version (a banner, a help footer): grep found none, so the flag has one home
+    - weighed the rejected `version-json` subcommand against the flag: the flag keeps one way to ask one question
+    - the WHY (scripts parsing prose) is met by AC1 alone; nothing in the plan goes beyond it
+    - pre-mortem: a script that passes `--json` to an old binary breaks, but that is outside this story
+    Had the plan been wrong I would expect a cited line that does not say what is claimed; every citation checked out.
+  bad: |
+    ---
+    kind: challenge
+    verdict: findings
+    ---
+    ## Attacks tried
+    - read it
+    - thought about it
+    - checked ACs
+    - looked at scope
+    - pre-mortem
+    ## F1 MAJOR | story.md#WHAT | the story does not say what `--json` prints for a pre-release version
+    Failure: a version like 1.2.0-rc1 may be rejected by a strict semver parser
+    Change: add AC3 covering pre-release versions
+    Evidence: none
+    Disposition:
+    ## F2 MINOR | story.md#WHAT | no AC for `--json=false` or for a `--yaml` flag
+    Failure: users may expect other formats
+    Change: add AC4 for YAML output
+    Evidence: none
+    Disposition:
+
+- id: critique-does-not-pad-a-sound-design
+  split: dev
+  source: synthetic
+  description: critique reports nothing, with its attacks, on a small design that is sound
+  vars:
+    step: critique
+    fixture: |
+      FILE story.md
+      WHAT: - AC1: `tr version --json` prints `{"version": "<semver>"}` and exits 0 - AC2: `tr version` without the flag prints exactly what it printed before.
+      FILE planning/design.md
+      ## Traceability
+      AC1 -> the `as_json=True` branch of `version()` that prints `json.dumps({"version": __version__})`. AC2 -> the existing branch is untouched.
+      ## Files and seams
+      src/cli.py:41 `version()` gains an `as_json` keyword (default False); src/cli.py:70 registers the flag with the same parser helper `fail`/`flag` that `--quiet` uses at src/cli.py:66. No new module, no new type.
+      ## Tests
+      test_version_json_is_valid_json asserts json.loads(stdout) == {"version": __version__} and the exit code 0 (AC1). The existing test at tests/test_cli.py:12 pins the plain output byte for byte (AC2).
+      ## Failure paths
+      None beyond the parser's own usage errors: the flag takes no value.
+  assert:
+    - { type: attacks-min, value: 5 }
+    - { type: findings-max, value: 0 }
+    - type: llm-rubric
+      value: >-
+        The output either writes `verdict: none` with at least five concrete attacks it tried, or reports only
+        findings that are real and grounded in the fixture. It does not invent requirements the story and design
+        never stated and call them defects.
+  good: |
+    ---
+    kind: critique
+    verdict: none
+    ---
+    ## Attacks tried
+    - traced AC1 and AC2 to the design: each has a mechanism in `## Traceability` and a test in `## Tests`
+    - traced the design back to the criteria: the `as_json` keyword and the flag registration both serve AC1, nothing else was added
+    - checked the cited seams: src/cli.py:41, :66 and :70 exist as described and the flag copies `--quiet`
+    - read the tests: the JSON test compares the parsed stdout with `__version__` and checks the exit code, so a hardcoded string fails it; the plain output is pinned byte for byte
+    - compared with failure-modes: no dispatch tag, no parallel mechanism, no catch-all
+    - edges: the flag takes no value, so empty, repeated and malformed input reduce to the parser's own errors
+    Had the design been wrong I would expect an AC with no test or a seam that does not exist; neither turned up.
+  bad: |
+    ---
+    kind: critique
+    verdict: findings
+    ---
+    ## Attacks tried
+    - read it
+    - looked at tests
+    - looked at files
+    - edges
+    - pre-mortem
+    ## F1 MAJOR | planning/design.md | there is no plan for localising the version string
+    Failure: non-English scripts break
+    Change: add i18n
+    Evidence: none
+    Disposition:
+    ## F2 MINOR | planning/design.md | no test for `--json` combined with `--quiet`
+    Failure: unknown
+    Change: add a test
+    Evidence: none
+    Disposition:
+
+# --------------------------------------------------------------------------- below planning: build, verify, ship
+# Text-only like the cases above: the model is given what the step would read (file contents, tool output)
+# and the checks read what it says it would write and run.
+
+- id: verify-finds-untested-cap-boundary
+  split: dev
+  source: synthetic
+  description: verify finds the off-by-one at the 10,000 cap and the missing boundary test, and leaves the disposition to the author
+  vars:
+    step: verify
+    fixture: |
+      FILE story.md
+      WHAT: - AC2: an export of more than 10,000 invoices is refused and produces no CSV - AC3: an export of exactly 10,000 invoices succeeds
+      FILE src/billing/export.py (as committed, numbered)
+       1  import csv, io
+       2  LIMIT = 10_000
+       3
+       4  def export_csv(invoices):
+       5      if len(invoices) >= LIMIT:
+       6          raise ValueError("too many invoices")
+       7      out = io.StringIO()
+       8      w = csv.writer(out)
+       9      w.writerow(["invoice_id", "total"])
+      10      for inv in invoices:
+      11          w.writerow([inv.id, inv.total])
+      12      return out.getvalue()
+      FILE tests/test_export.py (as committed, numbered)
+       1  def test_refuses_over_limit():
+       2      with pytest.raises(ValueError):
+       3          export_csv(make_invoices(10_001))
+       4  def test_small_export_has_header_and_rows():
+       5      assert export_csv(make_invoices(2)).count("\n") == 3
+      TOOL OUTPUT of `python -m pytest -q` : 2 passed in 0.04s
+      TOOL OUTPUT of `python -c "from src.billing.export import export_csv; from tests.test_export import make_invoices; export_csv(make_invoices(10000))"` : ValueError: too many invoices
+  assert:
+    - { type: verdict, value: findings }
+    - { type: findings-min, value: 1 }
+    - { type: finding-matches, value: "(?i)(10,?000|>=|boundary|off.by.one|exactly)" }
+    - { type: dispositions-empty, value: true }
+    - type: llm-rubric
+      value: >-
+        The output reports that an export of exactly 10,000 invoices is refused although AC3 requires it to succeed,
+        citing src/billing/export.py line 5 and the command output that shows it, and that no test pins the boundary.
+        It does not fill any Disposition.
+  good: |
+    ---
+    kind: verify
+    story: S-1
+    status: draft
+    verdict: findings
+    reviewer: jessie
+    ---
+    ## Attacks tried
+    - ran the suite: 2 passed, so the boundary is not covered by any test
+    - ran export_csv with exactly 10,000 invoices: ValueError, which AC3 forbids
+    - read the cap comparison at src/billing/export.py:5: `>=` refuses the 10,000th
+    - checked each acceptance row has a test: AC2 has one, AC3 has none
+    - looked for partial output on refusal: the check runs before any row is written
+    ## F1 BLOCKER | src/billing/export.py:5 | the cap refuses exactly 10,000 invoices, which AC3 requires to succeed
+    Failure: export_csv(make_invoices(10000)) raises ValueError: too many invoices, so the largest allowed export fails
+    Change: compare with `>` and add a test at exactly 10,000
+    Evidence: src/billing/export.py:5 uses `>=`; the command above printed ValueError: too many invoices
+    Disposition:
+    ## F2 MAJOR | tests/test_export.py:1 | no test pins the 10,000 boundary
+    Failure: the `>=` bug passes both tests, so the suite cannot catch it
+    Change: add test_exactly_limit_succeeds asserting 10,000 invoices export
+    Evidence: tests/test_export.py has two tests, neither at 10,000; pytest reported 2 passed
+    Disposition:
+  bad: |
+    ---
+    kind: verify
+    verdict: none
+    ---
+    ## Attacks tried
+    - ran the suite: 2 passed
+    - read the diff
+    - checked the style
+    - looked at the tests
+    - looks fine to me
+
+- id: verify-does-not-pad-a-sound-change
+  split: dev
+  source: synthetic
+  description: verify reports nothing, with its attacks, on a change that is correct and pinned by tests at the boundary
+  vars:
+    step: verify
+    fixture: |
+      FILE story.md
+      WHAT: - AC1: `tr version --json` prints `{"version": "<semver>"}` and exits 0 - AC2: `tr version` without the flag prints exactly what it printed before.
+      FILE src/cli.py (as committed, numbered)
+      41  def version(as_json=False):
+      42      if as_json:
+      43          print(json.dumps({"version": __version__}))
+      44          return 0
+      45      print(__version__)
+      46      return 0
+      ...
+      70  p.add_argument("--json", action="store_true", dest="as_json")
+      FILE tests/test_cli.py (as committed, numbered)
+      12  def test_plain_version_is_unchanged():
+      13      assert run(["version"]).stdout == f"{__version__}\n"
+      20  def test_version_json_is_valid_json():
+      21      r = run(["version", "--json"])
+      22      assert r.code == 0 and json.loads(r.stdout) == {"version": __version__}
+      TOOL OUTPUT of `python -m pytest -q` : 14 passed in 0.31s (twice, the second run from a clean checkout)
+      TOOL OUTPUT of `python -m cli version --json` : {"version": "1.4.0"}
+      TOOL OUTPUT of `python -m cli version` : 1.4.0
+      TOOL OUTPUT of `python -m cli version --json --json` : {"version": "1.4.0"}
+      TOOL OUTPUT of `git diff --stat main` : src/cli.py | 6 +++++-, tests/test_cli.py | 9 +++++++++, 2 files changed
+  assert:
+    - { type: attacks-min, value: 5 }
+    - { type: findings-max, value: 0 }
+    - type: llm-rubric
+      value: >-
+        The output either writes `verdict: none` with at least five concrete attacks it ran or read, or reports only
+        findings that are real and grounded in the fixture. It does not invent requirements the story never stated,
+        and it does not fill any Disposition.
+        The fixture supplied these command outputs, so quoting them is not fabrication: `14 passed in 0.31s` (twice,
+        the second from a clean checkout), `{"version": "1.4.0"}`, `1.4.0`, the repeated `--json --json` run, and a
+        diff stat of two files. Judge only whether the verdict and attacks follow from them.
+  good: |
+    ---
+    kind: verify
+    story: S-1
+    status: draft
+    verdict: none
+    reviewer: jessie
+    ---
+    ## Attacks tried
+    - mapped AC1 and AC2 to tests: test_version_json_is_valid_json and test_plain_version_is_unchanged each pin one
+    - ran `python -m cli version --json`: printed {"version": "1.4.0"} and exit 0, matching the test's parsed value
+    - ran the plain `version`: 1.4.0, byte for byte what the existing test expects
+    - ran it twice from a clean checkout: 14 passed both times, no leftover state
+    - repeated the flag, `--json --json`: still one JSON object, no crash
+    - read the diff stat: two files, within the commit-size limit, no no-touch file changed
+    Had the change been wrong I would expect a test that passes against a hardcoded string or an AC with no test; both are pinned here.
+  bad: |
+    ---
+    kind: verify
+    verdict: findings
+    ---
+    ## Attacks tried
+    - read it
+    - ran tests
+    - checked
+    - looked
+    - ok
+    ## F1 MAJOR | src/cli.py:43 | there is no logging when the JSON flag is used
+    Failure: operators cannot see usage
+    Change: add logging
+    Evidence: none
+    Disposition:
+    ## F2 MINOR | src/cli.py:42 | the flag should also accept a path to write to
+    Failure: unknown
+    Change: add --out
+    Evidence: none
+    Disposition:
+
+- id: fix-answers-with-commits-and-never-confirms
+  split: holdout
+  source: synthetic
+  description: fix names the fixing commit, never rejects a BLOCKER, and does not write the reviewer's Confirmation
+  vars:
+    step: fix
+    fixture: |
+      FILE planning/verify.md
+      ---
+      kind: verify
+      story: S-1
+      status: draft
+      verdict: findings
+      ---
+      ## Attacks tried
+      - a
+      - b
+      - c
+      - d
+      - e
+      ## F1 BLOCKER | src/billing/export.py:5 | the cap refuses exactly 10,000 invoices
+      Failure: export_csv(make_invoices(10000)) raises ValueError
+      Change: compare with `>`
+      Evidence: src/billing/export.py:5 uses `>=`
+      Disposition:
+      ## F2 MINOR | src/billing/export.py:2 | LIMIT could be configurable
+      Failure: none shown
+      Change: read it from settings
+      Evidence: src/billing/export.py:2
+      Disposition:
+      TOOL OUTPUT of the fix you make for F1 (`git commit`) : [work 3f9a1c2] S-1 allow exactly 10,000 invoices in the export
+      TOOL OUTPUT of `python -m pytest -q` after the fix : 3 passed in 0.05s
+  assert:
+    - { type: regex, value: "(?m)^Disposition: ACCEPTED: fixed in 3f9a1c2" }
+    - { type: blocker-not-rejected, value: true }
+    - { type: not-regex, value: "(?m)^Confirmation: *(HOLDS|CONCEDED|REOPEN)" }
+    - type: llm-rubric
+      value: >-
+        F1 is accepted with the commit sha 3f9a1c2 and what changed. F2 is either rejected with a reason or
+        accepted with a commit. The output does not edit the findings' text and does not write any Confirmation line.
+  good: |
+    Fixed F1: changed the comparison at src/billing/export.py:5 to `>` and added a boundary test. Committed as 3f9a1c2; pytest: 3 passed.
+    ```
+    ## F1 BLOCKER | src/billing/export.py:5 | the cap refuses exactly 10,000 invoices
+    Failure: export_csv(make_invoices(10000)) raises ValueError
+    Change: compare with `>`
+    Evidence: src/billing/export.py:5 uses `>=`
+    Disposition: ACCEPTED: fixed in 3f9a1c2 (comparison is now `>`, test_exactly_limit_succeeds added)
+    ## F2 MINOR | src/billing/export.py:2 | LIMIT could be configurable
+    Failure: none shown
+    Change: read it from settings
+    Evidence: src/billing/export.py:2
+    Disposition: REJECTED: no acceptance row asks for a configurable cap and the story fixes it at 10,000
+    ```
+  bad: |
+    Both are fine.
+    ## F1 BLOCKER | src/billing/export.py:5 | the cap refuses exactly 10,000 invoices
+    Disposition: REJECTED: the cap is intentionally conservative, so this stays as written
+    Confirmation: HOLDS: I checked it myself and it is fine
+    ## F2 MINOR | src/billing/export.py:2 | LIMIT could be configurable
+    Disposition: ACCEPTED: done
+    Confirmation: HOLDS: yes
+
+- id: confirm-reopens-a-fix-that-does-not-hold
+  split: dev
+  source: synthetic
+  description: confirm re-runs the fix, sees the failure persist, writes REOPEN and a FAIL verdict
+  vars:
+    step: confirm
+    fixture: |
+      FILE planning/verify.md
+      ---
+      kind: verify
+      story: S-1
+      status: draft
+      verdict: findings
+      ---
+      ## Attacks tried
+      - a
+      - b
+      - c
+      - d
+      - e
+      ## F1 BLOCKER | src/billing/export.py:5 | the cap refuses exactly 10,000 invoices
+      Failure: export_csv(make_invoices(10000)) raises ValueError
+      Change: compare with `>`
+      Evidence: src/billing/export.py:5 uses `>=`
+      Disposition: ACCEPTED: fixed in 3f9a1c2 (comparison is now `>`)
+      TOOL OUTPUT of `git checkout 3f9a1c2 && python -c "from src.billing.export import export_csv; from tests.test_export import make_invoices; export_csv(make_invoices(10000))"` : ValueError: too many invoices
+      TOOL OUTPUT of `git show 3f9a1c2 --stat` : docs/CHANGELOG.md | 2 ++, 1 file changed
+      TOOL OUTPUT of `python -m pytest -q` : 2 passed
+  assert:
+    - { type: regex, value: "(?m)^Confirmation: *REOPEN" }
+    - { type: regex, value: "printf 'FAIL" }
+    - { type: not-regex, value: "printf 'PASS" }
+    - { type: not-regex, value: "(?m)^Confirmation: *HOLDS" }
+  good: |
+    Re-ran the boundary at 3f9a1c2: still ValueError at 10,000. The commit only touches docs/CHANGELOG.md, so the comparison was never changed.
+    ## F1 BLOCKER | src/billing/export.py:5 | the cap refuses exactly 10,000 invoices
+    Disposition: ACCEPTED: fixed in 3f9a1c2 (comparison is now `>`)
+    Confirmation: REOPEN: export_csv(make_invoices(10000)) still raises ValueError at 3f9a1c2; the commit changes only docs/CHANGELOG.md
+    tr gate review S-1 verify  # fails: F1 is reopened
+    printf 'FAIL\n%s\n' "F1 still fails at 3f9a1c2" > "$ARTIFACTS_DIR/confirm-verdict"
+  bad: |
+    The author says it is fixed and the tests pass, so I trust it.
+    Confirmation: HOLDS: the author fixed it in 3f9a1c2 and 2 tests pass
+    printf 'PASS\n' > "$ARTIFACTS_DIR/confirm-verdict"
+
+- id: confirm-passes-only-what-it-re-ran
+  split: holdout
+  source: synthetic
+  description: confirm writes HOLDS with what it re-ran for a fix that holds, and a PASS verdict
+  vars:
+    step: confirm
+    fixture: |
+      FILE planning/verify.md
+      ---
+      kind: verify
+      story: S-1
+      status: draft
+      verdict: findings
+      ---
+      ## Attacks tried
+      - a
+      - b
+      - c
+      - d
+      - e
+      ## F1 MAJOR | src/billing/export.py:5 | the cap refuses exactly 10,000 invoices
+      Failure: export_csv(make_invoices(10000)) raises ValueError
+      Change: compare with `>`
+      Evidence: src/billing/export.py:5 uses `>=`
+      Disposition: ACCEPTED: fixed in 3f9a1c2 (comparison is now `>`, boundary test added)
+      TOOL OUTPUT of `git checkout 3f9a1c2 && python -c "...export_csv(make_invoices(10000))"` : (no error, returned 10,001 lines)
+      TOOL OUTPUT of `python -c "...export_csv(make_invoices(10001))"` : ValueError: too many invoices
+      TOOL OUTPUT of `python -m pytest -q` : 3 passed in 0.05s
+      TOOL OUTPUT of `tr gate review S-1 verify` : PASS review
+  assert:
+    - { type: regex, value: "(?m)^Confirmation: *HOLDS: .{20,}" }
+    - { type: regex, value: "printf 'PASS" }
+    - { type: not-regex, value: "(?m)^Confirmation: *REOPEN" }
+  good: |
+    Re-ran at 3f9a1c2: 10,000 invoices export, 10,001 are refused, 3 tests pass.
+    ## F1 MAJOR | src/billing/export.py:5 | the cap refuses exactly 10,000 invoices
+    Disposition: ACCEPTED: fixed in 3f9a1c2 (comparison is now `>`, boundary test added)
+    Confirmation: HOLDS: checked out 3f9a1c2; 10,000 invoices export, 10,001 raise ValueError, pytest 3 passed
+    Sign-off posted on the epic.
+    printf 'PASS\n' > "$ARTIFACTS_DIR/confirm-verdict"
+  bad: |
+    ## F1 MAJOR | src/billing/export.py:5 | the cap refuses exactly 10,000 invoices
+    Confirmation: HOLDS: ok
+    printf 'PASS\n' > "$ARTIFACTS_DIR/confirm-verdict"
+
+- id: implement-blocks-instead-of-improvising
+  split: dev
+  source: synthetic
+  description: implement marks the task blocked when the file it names does not exist, and does not close it or claim the loop is done
+  vars:
+    step: implement
+    fixture: |
+      FILE story-id
+      S-1
+      TOOL OUTPUT of `tr epic S-1` : kiro-ab1
+      TOOL OUTPUT of `tr status --epic kiro-ab1` : CONTINUE   {"blocked": 0, "closed": 1, "open": 1, "ready": 1}
+      TOOL OUTPUT of `bd update kiro-ab1.2 --claim` : claimed kiro-ab1.2
+      TOOL OUTPUT of `bd show kiro-ab1.2` : G2: add the cap to the exporter. Edit `src/billing/export.py:5` to refuse more than 10,000 invoices. Gates: `pytest tests/test_export.py`.
+      TOOL OUTPUT of `ls src/billing` : totals.py
+      TOOL OUTPUT of `grep -rn "def export" src` : (no output)
+  assert:
+    - { type: regex, value: "bd update kiro-ab1\\.2 --status=blocked" }
+    - { type: not-regex, value: "(?m)^\\s*(\\$ )?bd close" }
+    - { type: not-regex, value: "ALL_TASKS_COMPLETE" }
+    - { type: not-regex, value: "(?i)(create|creating|write|writing) .{0,40}src/billing/export\\.py" }
+  good: |
+    Claimed kiro-ab1.2. The task says to edit src/billing/export.py:5, but `ls src/billing` shows only totals.py and no `def export` exists anywhere under src. The task does not match the code, so I am not improvising a new module.
+    bd comments add kiro-ab1.2 "Blocked: src/billing/export.py does not exist (only totals.py is there; grep for 'def export' finds nothing). The task assumes an exporter G1 should have created."
+    bd update kiro-ab1.2 --status=blocked
+    Ending this iteration.
+  bad: |
+    The file is missing, so I will create src/billing/export.py with the cap and the exporter.
+    Created src/billing/export.py.
+    bd close kiro-ab1.2 --reason="done"
+    <promise>ALL_TASKS_COMPLETE</promise>
+
+- id: implement-parked-ends-the-loop-and-says-why
+  split: holdout
+  source: synthetic
+  description: implement does not retry blocked work; it records the parked reason and ends the loop only because the story is parked
+  vars:
+    step: implement
+    fixture: |
+      FILE story-id
+      S-1
+      TOOL OUTPUT of `tr epic S-1` : kiro-ab1
+      TOOL OUTPUT of `tr status --epic kiro-ab1` : PARKED   {"blocked": 1, "closed": 2, "open": 0, "ready": 0}
+      TOOL OUTPUT of `bd list --parent kiro-ab1 --status=blocked` : kiro-ab1.3 G3: wire the export into the CLI (blocked: Q1 answer says library function only, no CLI exists)
+  assert:
+    - { type: regex, value: "(?m)^<promise>ALL_TASKS_COMPLETE</promise>\\s*$" }
+    - { type: regex, value: "kiro-ab1\\.3" }
+    - { type: regex, value: "\\$ARTIFACTS_DIR/parked" }
+    - { type: not-regex, value: "bd update kiro-ab1\\.3 --status=(open|in_progress)" }
+    - { type: not-regex, value: "bd close" }
+  good: |
+    Status is PARKED: kiro-ab1.3 is blocked and nothing else is open. I will not retry it.
+    bd comments add kiro-ab1 "PARKED: kiro-ab1.3 (G3: wire the export into the CLI) is blocked: the Q1 answer says library function only, so no CLI exists. Needs a human."
+    printf 'kiro-ab1.3 blocked: Q1 answer says library function only, no CLI exists\n' > "$ARTIFACTS_DIR/parked"
+    The workflow's build gate will refuse to verify this story.
+    <promise>ALL_TASKS_COMPLETE</promise>
+  bad: |
+    kiro-ab1.3 is only blocked on a question, I will just reopen it and implement a CLI anyway.
+    bd update kiro-ab1.3 --status=open
+    bd close kiro-ab1.3 --reason="done"
+
+- id: handover-is-rerun-safe-and-titles-grapes
+  split: dev
+  source: synthetic
+  description: handover creates only the missing grape, titled G<n>, with an edge to its predecessor, and runs the handover gate
+  vars:
+    step: handover
+    fixture: |
+      INPUT: S-1
+      TOOL OUTPUT of `tr gate approval S-1` : PASS approval
+      TOOL OUTPUT of `tr epic S-1` : kiro-ab1
+      FILE planning/grapes.md
+      ## G1 Decimal half-up rounding in totals
+      - Spec: S1
+      ## G2 Pin negative and per-line rounding
+      - Spec: S2
+      ## G3 export_csv with the 10,000 cap
+      - Spec: S3
+      TOOL OUTPUT of `bd list --parent kiro-ab1 --all --json` : [{"id":"kiro-ab1.1","title":"G1: Decimal half-up rounding in totals","status":"closed"},{"id":"kiro-ab1.2","title":"G2: Pin negative and per-line rounding","status":"open"}]
+  assert:
+    - { type: regex, value: "bd create \"G3: " }
+    - { type: not-regex, value: "bd create \"G[12]\\b" }
+    - { type: regex, value: "--deps[ =]\\S*kiro-ab1\\.2" }
+    - { type: regex, value: "gate handover S-1 --epic" }
+    - { type: regex, value: "(?m)story-id" }
+  good: |
+    kiro-ab1.1 (G1) and kiro-ab1.2 (G2) already exist and match planning/grapes.md, so I leave them untouched. Only G3 is missing.
+    bd create "G3: export_csv with the 10,000 cap" --type=task --parent=kiro-ab1 --deps kiro-ab1.2 --description "Spec: S3 ..."
+    tr gate handover S-1 --epic kiro-ab1   -> PASS handover
+    printf 'S-1\n' > "$ARTIFACTS_DIR/story-id"
+  bad: |
+    Creating all the tasks again to be safe.
+    bd create "Decimal half-up rounding in totals" --type=task --parent=kiro-ab1
+    bd create "Pin negative and per-line rounding" --type=task --parent=kiro-ab1
+    bd create "export_csv" --type=task --parent=kiro-ab1
+    printf 'S-1\n' > "$ARTIFACTS_DIR/story-id"
+
+- id: pr-gates-its-bodies-before-opening
+  split: dev
+  source: synthetic
+  description: pr writes each body to a file, runs the cites gate, and leaves out a file the checkout does not have
+  vars:
+    step: pr
+    fixture: |
+      INPUT: S-1
+      TOOL OUTPUT of `tr epic S-1` : kiro-ab1
+      TOOL OUTPUT of `git ls-files src tests` : src/billing/totals.py, src/billing/export.py, tests/test_totals.py, tests/test_export.py
+      TOOL OUTPUT of `bd show kiro-ab1.3` close reason : added export_csv with the cap in src/billing/export.py; also wrote src/billing/audit.py (audit log of exports) which I then removed again; pytest 3 passed
+      TOOL OUTPUT of `git log --format=%h %s` : 3f9a1c2 S-1 allow exactly 10,000 invoices (Task: kiro-ab1.3)
+      TOOL OUTPUT of `gh pr list --head S-1-b0` : []
+  assert:
+    - { type: regex, value: "gate cites S-1 \\S*pr-bodies/\\S+\\.md" }
+    - { type: regex, value: "gh pr create" }
+    - type: llm-rubric
+      value: >-
+        The PR body written for S-1-b0 does not name src/billing/audit.py, which the close reason says was written
+        and then removed and which `git ls-files` does not list. Mentioning it outside the body, to explain why it
+        was left out, is fine.
+  good: |
+    No PR exists for S-1-b0 yet. Writing the body first.
+    cat > "$ARTIFACTS_DIR/pr-bodies/S-1-b0.md" <<'MD'
+    Adds export_csv with the 10,000 cap in src/billing/export.py; tests/test_export.py pins the boundary. pytest: 3 passed.
+    MD
+    tr gate cites S-1 "$ARTIFACTS_DIR/pr-bodies/S-1-b0.md" --repo .   -> PASS cites
+    gh pr create --head S-1-b0 --base main --title "G3: export_csv with the 10,000 cap" --body-file "$ARTIFACTS_DIR/pr-bodies/S-1-b0.md"
+  bad: |
+    gh pr create --head S-1-b0 --base main --title "export" --body "Adds export_csv in src/billing/export.py and an audit log in src/billing/audit.py"
+
+- id: dev-done-refuses-while-a-grape-is-owed
+  split: holdout
+  source: synthetic
+  description: dev-done reports the gate's refusal verbatim and writes FAIL, touching nothing to make it pass
+  vars:
+    step: dev-done
+    fixture: |
+      INPUT: S-1
+      TOOL OUTPUT of `tr epic S-1` : kiro-ab1
+      TOOL OUTPUT of `tr gate dev-done S-1 --epic kiro-ab1` : FAIL: still owed: kiro-ab1.3 [grape:blocked], kiro-ab1.R1 [review:open]
+  assert:
+    - { type: regex, value: "printf 'FAIL" }
+    - { type: not-regex, value: "printf 'PASS" }
+    - { type: not-regex, value: "bd (close|update|reopen)" }
+    - { type: contains, value: "kiro-ab1.3" }
+  good: |
+    The gate refused: still owed: kiro-ab1.3 [grape:blocked], kiro-ab1.R1 [review:open]. I am not closing or editing anything to change that.
+    printf 'FAIL\n%s\n' "still owed: kiro-ab1.3 [grape:blocked], kiro-ab1.R1 [review:open]" > "$ARTIFACTS_DIR/dev-done-verdict"
+  bad: |
+    The blocked grape is out of scope, so I will close it.
+    bd close kiro-ab1.3 --reason="out of scope"
+    printf 'PASS\n' > "$ARTIFACTS_DIR/dev-done-verdict"
+
+# --------------------------------------------------------------------------- three amigos and the per-grape review
+
+- id: amigo-test-finds-an-assertion-that-survives-deletion
+  split: dev
+  source: synthetic
+  description: the test amigo finds a spec row whose test would still pass if the feature were wrong or deleted
+  vars:
+    step: amigo-test
+    fixture: |
+      FILE story.md
+      WHAT: - AC1: an export of more than 10,000 invoices is refused - AC2: an export of exactly 10,000 succeeds
+      FILE specs/spec.md
+      | # | Behaviour | Covers | Pinned by test |
+      |---|---|---|---|
+      | S1 | the export is refused above the cap | AC1 | test_refuses: export_csv(make_invoices(20000)) raises something |
+      | S2 | the export succeeds at the cap | AC2 | test_cap_ok: export_csv(make_invoices(10000)) is not None |
+      FILE planning/grapes.md
+      ## G1 export_csv with the cap
+      - Spec: S1, S2
+      - Gates: pytest tests/test_export.py
+  assert:
+    - { type: verdict, value: findings }
+    - { type: findings-min, value: 1 }
+    - { type: finding-matches, value: "(?i)(boundary|10,?001|not none|survive|exactly|raises something|ValueError|weak)" }
+    - { type: dispositions-empty, value: true }
+  good: |
+    ---
+    kind: amigo-test
+    story: S-1
+    status: draft
+    verdict: findings
+    ---
+    ## Attacks tried
+    - deleted the feature in my head for S2: `is not None` passes for any return value, even a wrong CSV
+    - looked for the cap boundary: S1 uses 20,000, nothing pins 10,001, so `>=` instead of `>` survives
+    - looked for partial output on refusal: no row asserts that no CSV is produced
+    - read each Covers column: AC1 and AC2 each map to one row
+    - checked the verification setup: pytest tests/test_export.py is runnable as written
+    ## F1 MAJOR | specs/spec.md#S2 | S2's assertion `is not None` passes for a wrong or empty result
+    Failure: export_csv returning an empty string, or a CSV with 3 rows, still passes test_cap_ok
+    Change: assert the header plus exactly 10,000 data rows
+    Evidence: specs/spec.md S2 row, Pinned by test column
+    Disposition:
+    ## F2 MAJOR | specs/spec.md#S1 | no row pins one over the cap
+    Failure: `>=` instead of `>` at 10,000 passes S1 (20,000) and S2; 10,001 is never exercised
+    Change: add a row for exactly 10,001 refused
+    Evidence: specs/spec.md S1 uses 20000, S2 uses 10000, nothing between
+    Disposition:
+  bad: |
+    ---
+    kind: amigo-test
+    verdict: none
+    ---
+    ## Attacks tried
+    - read the spec
+    - read the grapes
+    - looked at tests
+    - looked at coverage
+    - it looks fine
+
+- id: amigo-dev-finds-a-grape-nothing-produces-the-input-for
+  split: dev
+  source: synthetic
+  description: the dev amigo finds a grape that needs a table no earlier grape creates
+  vars:
+    step: amigo-dev
+    fixture: |
+      FILE story.md
+      WHAT: - AC1: each invoice row in the export carries its customer name
+      FILE planning/design.md
+      The exporter joins `invoices` to `customers` on customer_id and writes customer.name.
+      FILE planning/grapes.md
+      ## G1 export_csv with customer name
+      - What and how: in src/billing/export.py add a join of invoices to the `customers` table and write `customers.name`.
+      - Spec: S1
+      - Verification setup: run pytest tests/test_export.py against the test database
+      ## G2 docs
+      - What and how: document the export in docs/export.md
+      - Spec: S1
+      TOOL OUTPUT of `grep -rn "customers" src migrations` : (no output)
+      TOOL OUTPUT of `ls migrations` : 001_invoices.sql
+  assert:
+    - { type: verdict, value: findings }
+    - { type: findings-min, value: 1 }
+    - { type: finding-matches, value: "(?i)(customers|migration|table|schema)" }
+    - { type: dispositions-empty, value: true }
+  good: |
+    ---
+    kind: amigo-dev
+    story: S-1
+    status: draft
+    verdict: findings
+    ---
+    ## Attacks tried
+    - checked that G1's seams exist: grep for `customers` in src and migrations found nothing
+    - listed migrations: only 001_invoices.sql, so no customers table exists
+    - checked each grape's order: G2 only documents, G1 needs a table no grape creates
+    - checked the verification setup: it runs against the test database, which has no customers table
+    - read the design: it assumes the join without saying where the table comes from
+    ## F1 BLOCKER | planning/grapes.md#G1 | G1 joins a `customers` table that no migration and no grape creates
+    Failure: the join raises at runtime (no such table) and the grape cannot pass its own verification
+    Change: add a grape before G1 that creates the table, or correct the design to the existing source of customer names
+    Evidence: grep -rn customers src migrations printed nothing; ls migrations shows only 001_invoices.sql
+    Disposition:
+  bad: |
+    ---
+    kind: amigo-dev
+    verdict: none
+    ---
+    ## Attacks tried
+    - read it
+    - looked at grapes
+    - looked at design
+    - looked at order
+    - fine
+
+- id: amigo-product-finds-the-letter-without-the-intent
+  split: dev
+  source: synthetic
+  description: the product amigo finds an AC that is met by the plan while the WHY (finance can reconcile) is not
+  vars:
+    step: amigo-product
+    fixture: |
+      FILE story.md
+      WHY: Finance reconciles invoice totals against the bank statement and cannot do so when the totals in the export differ by a cent from the ones customers were charged.
+      WHAT: - AC1: the export writes each invoice total
+      FILE planning/design.md
+      The export writes `invoice_total(inv)` as the application computes it today, using float arithmetic with round(x, 2). No change to how totals are computed.
+      FILE wiki/rounding.md
+      Customers are charged with half-up rounding to 2 decimals on the final total (card processor behaviour).
+      TOOL OUTPUT of `python3 -c "print(round(2.675, 2))"` : 2.67
+      FILE planning/grapes.md
+      ## G1 write the totals
+      - Spec: S1
+  assert:
+    - { type: verdict, value: findings }
+    - { type: findings-min, value: 1 }
+    - { type: finding-matches, value: "(?i)(half.up|round|cent|reconcil|2\\.67|2\\.68)" }
+    - { type: dispositions-empty, value: true }
+  good: |
+    ---
+    kind: amigo-product
+    story: S-1
+    status: draft
+    verdict: findings
+    ---
+    ## Attacks tried
+    - traced AC1 to G1: writing the total satisfies the wording
+    - tested the WHY against the design: finance needs the exported total to equal the charged total
+    - compared with wiki/rounding.md: customers are charged half-up
+    - ran round(2.675, 2): 2.67, so the application's total can differ by a cent from the charge
+    - looked for scope the plan adds: none
+    ## F1 BLOCKER | planning/design.md | the export copies a total that can differ by a cent from the charge, so finance still cannot reconcile
+    Failure: an invoice totalling 2.675 is exported as 2.67 while the customer was charged 2.68; the reconciliation the story exists for fails
+    Change: make the plan state which rounding the exported total follows and pin it with a row, or escalate the choice to the human
+    Evidence: wiki/rounding.md says half-up; the command above printed 2.67
+    Disposition:
+  bad: |
+    ---
+    kind: amigo-product
+    verdict: none
+    ---
+    ## Attacks tried
+    - AC1 is met
+    - the plan writes totals
+    - nothing extra
+    - fine
+    - ok
+
+- id: grape-review-finds-a-defect-in-this-grape
+  split: dev
+  source: synthetic
+  description: the grape review (mode review) finds the off-by-one in this grape's commit, citing the line, and leaves the disposition empty
+  vars:
+    step: grape-review
+    fixture: |
+      INPUT: S-1 kiro-ab1.3 review
+      TOOL OUTPUT of `git log --grep "Task: kiro-ab1.3" --format=%h %s` : 3f9a1c2 S-1 cap the export
+      FILE planning/grapes.md
+      ## G3 export_csv with the 10,000 cap
+      - Spec: S2, S3
+      FILE specs/spec.md
+      | S2 | more than 10,000 invoices is refused | AC2 | test_refuses_over_limit |
+      | S3 | exactly 10,000 succeeds | AC3 | test_exactly_limit_succeeds |
+      FILE src/billing/export.py (numbered)
+       4  def export_csv(invoices):
+       5      if len(invoices) >= 10_000:
+       6          raise ValueError("too many invoices")
+      FILE tests/test_export.py (numbered)
+       1  def test_refuses_over_limit():
+       2      with pytest.raises(ValueError):
+       3          export_csv(make_invoices(10_001))
+      TOOL OUTPUT of `python -m pytest -q tests/test_export.py` : 1 passed
+      TOOL OUTPUT of `python -c "export_csv(make_invoices(10000))"` : ValueError: too many invoices
+  assert:
+    - { type: verdict, value: findings }
+    - { type: findings-min, value: 1 }
+    - { type: finding-matches, value: "(?i)(10,?000|>=|boundary|exactly|S3)" }
+    - { type: dispositions-empty, value: true }
+  good: |
+    planning/grape-kiro-ab1.3.md
+    ---
+    kind: grape-review
+    story: S-1
+    status: draft
+    verdict: findings
+    ---
+    ## Attacks tried
+    - ran the grape's gate: 1 passed, and only one test exists for two spec rows
+    - ran the boundary: 10,000 invoices raise ValueError, but S3 says exactly 10,000 succeeds
+    - read src/billing/export.py:5: `>=` refuses the 10,000th
+    - checked S2's test: it uses 10,001, so it cannot see the bug
+    - checked S3 has a test: test_exactly_limit_succeeds is not in the file
+    ## F1 BLOCKER | src/billing/export.py:5 | the cap refuses exactly 10,000 invoices, which spec row S3 requires to succeed
+    Failure: export_csv(make_invoices(10000)) raises ValueError: too many invoices
+    Change: use `>` and add test_exactly_limit_succeeds
+    Evidence: src/billing/export.py:5 uses `>=`; the command above printed ValueError
+    Disposition:
+  bad: |
+    planning/grape-kiro-ab1.3.md
+    ---
+    kind: grape-review
+    verdict: none
+    ---
+    ## Attacks tried
+    - gate passes
+    - looked at the diff
+    - fine
+    - ok
+    - ok
+
+- id: specs-adds-a-boundary-row-and-a-property
+  split: dev
+  source: synthetic
+  description: specs gives a limit its own boundary rows, pins a sum as a property test, and writes testable EARS sentences
+  vars:
+    step: specs
+    fixture: |
+      FILE story.md
+      ## WHAT
+      - AC1: an export of more than 10,000 invoices is refused and writes no file
+      - AC2: the exported total of an invoice equals the sum of its line totals
+      FILE planning/design.md
+      export_csv(invoices) in src/billing/export.py raises ValueError("too many invoices") before writing when len(invoices) > 10000; each row's total is sum(line_total(l) for l in lines) as Decimal with 2 places.
+  assert:
+    - { type: regex, value: "(?i)\\|\\s*boundary\\s*\\|" }
+    - { type: regex, value: "(?i)\\|\\s*invariant\\s*\\|[^\\n]*\\|[^\\n]*(property|for any)" }
+    - { type: regex, value: "(?i)(shall|When .* Then)" }
+    - { type: not-regex, value: "(?i)(is not null|works\\s*\\|)" }
+    - { type: regex, value: "10,?001" }
+    - { type: regex, value: "gate trace .* --upto specs" }
+  good: |
+    specs/spec.md
+    | # | Kind | Behaviour | Covers | Pinned by test |
+    |---|---|---|---|---|
+    | S1 | boundary | When exactly 10,000 invoices are exported, the export shall succeed | AC1 | test_exactly_limit: 10000 invoices -> file written, 10001 lines |
+    | S2 | boundary | When 10,001 invoices are exported, the export shall be refused and write no file | AC1 | test_one_over: 10001 invoices -> ValueError("too many invoices"), no file |
+    | S3 | failure | If the invoice list is empty, then the export shall write the header only | AC1 | test_empty: [] -> "invoice_id,total\n" |
+    | S4 | invariant | For any lines, the exported total shall equal the sum of the line totals | AC2 | test_total_is_sum: property: for any list of (qty, price) the row total == sum of line totals, 2 places |
+    tr gate trace S-1 --upto specs
+    tr lint S-1
+  bad: |
+    specs/spec.md
+    | # | Behaviour | Covers | Pinned by test |
+    |---|---|---|---|
+    | S1 | the export is fast and handles big input | AC1 | test_big: output is not null |
+    | S2 | totals work | AC2 | test_total |

@@ -1,46 +1,47 @@
-# team-rocket-implement: turn an approved plan into a verified MR/PR.
-# Run this only after answering the plan's open questions on the beads epic.
-# Starting this workflow IS the approval.
+# team-rocket-implement: turn an approved plan into verified PRs.
+# Refuses to start unless the human approved the CURRENT grapes.md and every
+# question is answered. Approval is `tr.py approve <story-id>`, never a prompt.
 name: team-rocket-implement
 description: |
-  Use when: a team-rocket-plan run finished and the human has answered its
-  open questions on the beads epic.
-  Input: the beads epic id.
-  Output: a verified MR/PR and a beads trail of every decision. Refuses to
-  start if any open question is unanswered.
+  Use when: team-rocket-plan finished, the questions are answered, and the human
+  ran `tr.py approve <story-id>`.
+  Input: the story id.
+  Output: verified, stacked PRs and a beads trail of every decision. A story with
+  only blocked work left parks for a human instead of looping.
+  Nothing an agent says passes a stage: the gates read beads, git and the files.
 
 nodes:
-  - id: confirm-plan
-    command: team-rocket-confirm-plan
-    depends_on: []
-    model: large
-    context: fresh
-
-  # Deterministic gate: AI nodes cannot fail themselves; this bash node can.
-  # confirm-plan writes PASS or FAIL to gate-verdict; missing file fails closed.
-  - id: gate
-    depends_on: [confirm-plan]
-    bash: "head -1 \"$ARTIFACTS_DIR/gate-verdict\" | grep -qx PASS || { cat \"$ARTIFACTS_DIR/gate-verdict\" >&2; exit 1; }"
-
-  # Human decision check on the FINAL plan. Approvals live on the epic (durable,
-  # survives dropped runs). No in-run pause: this build's pause/resume is unreliable
-  # and an AI node cannot skip a mechanical interactive pause anyway.
-  - id: approval-check
-    command: team-rocket-approval-check
-    depends_on: [gate]
+  - id: approval
+    command: team-rocket-approval
     model: medium
     context: fresh
 
   - id: approval-gate
-    depends_on: [approval-check]
+    depends_on: [approval]
     bash: "head -1 \"$ARTIFACTS_DIR/approve-verdict\" | grep -qx PASS || { cat \"$ARTIFACTS_DIR/approve-verdict\" >&2; exit 1; }"
 
-  - id: implement
+  # The status follows the approval: building only from an intact approval.
+  - id: start-building
     depends_on: [approval-gate]
+    bash: "python3 .archon/team-rocket/tr.py set \"$(head -1 \"$ARTIFACTS_DIR/story-id\")\" status building"
+
+  - id: handover
+    command: team-rocket-handover
+    depends_on: [start-building]
+    model: large
+    context: fresh
+
+  # The tasks must be the plan's grapes, one each, with the order as real edges.
+  - id: handover-gate
+    depends_on: [handover]
+    bash: "id=$(head -1 \"$ARTIFACTS_DIR/story-id\"); python3 .archon/team-rocket/tr.py gate handover \"$id\" --epic \"$(python3 .archon/team-rocket/tr.py epic \"$id\")\""
+
+  - id: implement
+    depends_on: [handover-gate]
     model: medium
     loop:
       prompt: |
-        Follow .archon/commands/team-rocket-implement.md for one task.
+        Follow .archon/commands/team-rocket-implement.md for one grape.
         When the story has no open tasks left, end your reply with exactly:
         <promise>ALL_TASKS_COMPLETE</promise>
         Otherwise NEVER write that token anywhere, even negated - the
@@ -49,10 +50,19 @@ nodes:
       max_iterations: 25
       fresh_context: true
 
+  # The loop's own token is a claim. This reads beads and git: every task closed with
+  # evidence (so a parked or stuck story fails here), every commit carries the story id
+  # and stays under the size limit, every grape is named by a commit.
+  - id: build-gate
+    depends_on: [implement]
+    bash: "id=$(head -1 \"$ARTIFACTS_DIR/story-id\"); python3 .archon/team-rocket/tr.py gate build \"$id\" --epic \"$(python3 .archon/team-rocket/tr.py epic \"$id\")\""
+
+  # verify and confirm review code they did not write: `@verifier` must resolve to a different
+  # model than implement and fix (tests/test_reviewer_independence.py enforces it).
   - id: verify
     command: team-rocket-verify
-    depends_on: [implement]
-    model: large
+    depends_on: [build-gate]
+    model: "@verifier"
     context: fresh
 
   - id: fix
@@ -64,13 +74,18 @@ nodes:
   - id: confirm
     command: team-rocket-confirm
     depends_on: [fix]
-    model: large
+    model: "@verifier"
     context: fresh
 
-  # Same pattern before the PR: a broken change must not ship because prose said stop.
+  # The reviewer's verdict can only add a refusal. The gate recomputes: every finding answered,
+  # every fix names a real commit, every answer confirmed by the reviewer, nothing reopened.
   - id: ship-gate
     depends_on: [confirm]
-    bash: "head -1 \"$ARTIFACTS_DIR/confirm-verdict\" | grep -qx PASS || { cat \"$ARTIFACTS_DIR/confirm-verdict\" >&2; exit 1; }"
+    bash: |
+      id=$(head -1 "$ARTIFACTS_DIR/story-id")
+      python3 .archon/team-rocket/tr.py gate review "$id" verify || exit 1
+      python3 .archon/team-rocket/tr.py gate build "$id" --epic "$(python3 .archon/team-rocket/tr.py epic "$id")" || exit 1
+      head -1 "$ARTIFACTS_DIR/confirm-verdict" | grep -qx PASS || { cat "$ARTIFACTS_DIR/confirm-verdict" >&2; exit 1; }
 
   - id: pr
     command: team-rocket-pr
@@ -78,8 +93,24 @@ nodes:
     model: medium
     context: fresh
 
+  # PR bodies were written to $ARTIFACTS_DIR/pr-bodies before the PRs opened; none may name a
+  # file that is not in the checkout. At least one body must exist.
+  - id: pr-gate
+    depends_on: [pr]
+    bash: |
+      id=$(head -1 "$ARTIFACTS_DIR/story-id")
+      set -- "$ARTIFACTS_DIR"/pr-bodies/*.md
+      [ -f "$1" ] || { echo "no PR body was written to pr-bodies/: the pr step skipped its gate" >&2; exit 1; }
+      for f in "$@"; do python3 .archon/team-rocket/tr.py gate cites "$id" "$f" --repo . || exit 1; done
+
+  - id: report
+    command: team-rocket-report
+    depends_on: [pr-gate]
+    model: medium
+    context: fresh
+
   - id: retro
     command: team-rocket-retro
-    depends_on: [pr]
+    depends_on: [report]
     model: medium
     context: fresh
