@@ -55,5 +55,42 @@ class GrapeReviewScriptTests(unittest.TestCase):
         self.assertIn("not supported", r.stderr)
 
 
+
+class ReviewerWritesOnlyItsReviewTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.cwd = Path(self.tmp.name)
+        for args in (["init", "-q"], ["config", "user.email", "t@t"], ["config", "user.name", "t"]):
+            subprocess.run(["git", *args], cwd=self.cwd, check=True)
+        (self.cwd / "src").mkdir()
+        (self.cwd / "src" / "a.py").write_text("x = 1\n")
+        (self.cwd / ".archon" / "commands").mkdir(parents=True)
+        (self.cwd / ".archon" / "config.yaml").write_text('aliases:\n  "@verifier":\n    provider: claude\n    model: opus\n')
+        (self.cwd / ".archon" / "commands" / "team-rocket-grape-review.md").write_text("---\nd: x\n---\nreview $ARGUMENTS\n")
+        subprocess.run(["git", "add", "-A"], cwd=self.cwd, check=True)
+        subprocess.run(["git", "commit", "-qm", "base"], cwd=self.cwd, check=True)
+        self.fake = self.cwd / "claude"
+
+    def run_with(self, body):
+        self.fake.write_text("#!/bin/sh\ncat >/dev/null\n" + body + "\n")
+        self.fake.chmod(self.fake.stat().st_mode | stat.S_IXUSR)
+        env = dict(os.environ, CLAUDE_BIN_PATH=str(self.fake))
+        return subprocess.run(["sh", str(SCRIPT), "S-1", "t-1", "review"], cwd=self.cwd, env=env, capture_output=True, text=True)
+
+    def test_writing_its_review_is_fine(self):
+        r = self.run_with("mkdir -p .team-rocket/p/work-items/S-1/planning && echo x > .team-rocket/p/work-items/S-1/planning/grape-t-1.md")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_editing_production_code_is_refused(self):
+        r = self.run_with("echo 'x = 2' > src/a.py")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("src/a.py", r.stderr)
+
+    def test_a_new_file_outside_planning_is_refused(self):
+        r = self.run_with("echo hi > scratch.txt")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("scratch.txt", r.stderr)
+
 if __name__ == "__main__":
     unittest.main()

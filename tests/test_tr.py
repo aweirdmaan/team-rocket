@@ -864,6 +864,12 @@ class BuildGateTests(StoryCase):
         self.commit("PROJ-1 lock\n\nTask: kiro-1", lines=400, name="package-lock.json")
         self.gate([self.closed("kiro-1")])
 
+    def test_tracker_state_does_not_count_toward_the_commit_size(self):
+        (self.repo / ".beads").mkdir()
+        (self.repo / ".beads" / "issues.jsonl").write_text("{}\n" * 500, encoding="utf-8")
+        self.commit("PROJ-1 write csv\n\nTask: kiro-1")
+        self.gate([self.closed("kiro-1")])
+
     def test_a_grape_no_commit_traces_to_fails_but_a_reply_only_review_is_exempt(self):
         self.commit("PROJ-1 write csv\n\nTask: kiro-1")
         with self.assertRaisesRegex(tr.GateFailure, "no commit carries task id kiro-2"):

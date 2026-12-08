@@ -30,6 +30,19 @@ provider=${TR_VERIFIER_PROVIDER:-$(alias_field provider)}
 body=$(awk 'BEGIN { n = 0 } /^---$/ { n++; next } n >= 2 && !/^<!-- GENERATED/' "$cmd")
 prompt=$(printf '%s\n' "$body" | sed "s|\$ARGUMENTS|$story $task $mode|g")
 
+# The reviewer may write only its own review file. It runs with Bash and edit rights so it can run the
+# gates and try mutations, so we check afterwards: any change outside a planning/ directory is refused.
+snapshot() { git status --porcelain --untracked-files=all 2>/dev/null | sort || true; }
+before=$(snapshot)
+
 # The prompt goes on stdin: --allowedTools takes a variable number of values and would swallow a trailing prompt.
 printf '%s\n' "$prompt" | "${CLAUDE_BIN_PATH:-claude}" -p --model "$model" --no-session-persistence \
     --permission-mode acceptEdits --allowedTools "Read,Grep,Glob,Bash,Write,Edit"
+
+after=$(snapshot)
+changed=$(printf '%s\n%s\n' "$before" "$after" | sort | uniq -u | sed 's/^...//' | grep -v '^$' | grep -v '/planning/\|^planning/' || true)
+if [ -n "$changed" ]; then
+    echo "grape-review: the reviewer changed files outside planning/ (it must never edit code):" >&2
+    printf '%s\n' "$changed" >&2
+    exit 1
+fi

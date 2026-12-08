@@ -1233,7 +1233,7 @@ def commits_since(repo: Path, base: str) -> List[dict]:
         for row in _git(repo, "show", "--numstat", "--format=", sha).splitlines():
             added, _, rest = row.partition("\t")
             deleted, _, path = rest.partition("\t")
-            if added.isdigit() and deleted.isdigit() and Path(path).name not in LOCKFILES:
+            if added.isdigit() and deleted.isdigit() and Path(path).name not in LOCKFILES and not path.startswith(".beads/"):
                 lines += int(added) + int(deleted)
         out.append({"sha": sha, "message": message, "lines": lines})
     return out

@@ -44,12 +44,12 @@ import checks  # noqa: E402
 import claude_cli  # noqa: E402,F401  (registers the claude-cli/<model> provider)
 
 
-async def grade(out: str, cases: List[dict]) -> Tuple[bool, List[str], List[str]]:
+async def grade(out: str, cases: List[dict], fixture: Optional[str] = None) -> Tuple[bool, List[str], List[str]]:
     """(held, failures, notes): string and review checks first, then each rubric by the judge."""
     failed = checks.check_text(out, cases)
     notes: List[str] = []
     for criterion in checks.rubrics(cases):
-        reply = (await get_model(role="grader").generate(checks.judge_prompt(out, criterion))).completion
+        reply = (await get_model(role="grader").generate(checks.judge_prompt(out, criterion, fixture))).completion
         verdict = checks.parse_grade(reply)
         notes.append(f"{'PASS' if verdict else 'FAIL'}: {criterion[:70]}... | {reply.strip()[:300]}")
         if not verdict:
@@ -85,7 +85,7 @@ def run_step(interface: str, variant: str):
 def step_checks():
     async def score(state: TaskState, target: Target) -> Score:
         out = state.output.completion
-        ok, failed, notes = await grade(out, state.metadata["checks"])
+        ok, failed, notes = await grade(out, state.metadata["checks"], state.metadata.get("fixture"))
         return _score(ok, out, failed, notes)
 
     return score
@@ -95,6 +95,7 @@ def _meta(case: dict, **extra) -> dict:
     return {
         "step": case["vars"]["step"],
         "checks": case["assert"],
+        "fixture": checks.case_fixture(case) if case["vars"].get("fixture") or case["vars"].get("fixture_file") else None,
         "description": case["description"],
         "split": case["split"],
         "source": case["source"],
@@ -142,7 +143,7 @@ def canned():
 def judge_agrees():
     async def score(state: TaskState, target: Target) -> Score:
         out = state.metadata["canned"]
-        ok, failed, notes = await grade(out, state.metadata["checks"])
+        ok, failed, notes = await grade(out, state.metadata["checks"], state.metadata.get("fixture"))
         return _score(ok, out, failed, notes, expected=state.metadata["expect_pass"])
 
     return score

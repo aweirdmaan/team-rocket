@@ -156,6 +156,9 @@ class CheckTypeTests(unittest.TestCase):
         self.assertFalse(checks.parse_grade("GRADE: PASS\nactually\nGRADE: FAIL"))
         self.assertIsNone(checks.parse_grade("looks fine to me"))
         self.assertIn("CRITERION:\nc1", checks.judge_prompt("out", "c1"))
+        self.assertNotIn("FIXTURE", checks.judge_prompt("out", "c1"))
+        self.assertIn("FIXTURE", checks.judge_prompt("out", "c1", fixture="14 passed"))
+        self.assertIn("14 passed", checks.judge_prompt("out", "c1", fixture="14 passed"))
 
 
 @unittest.skipIf(checks is None, "PyYAML not installed")

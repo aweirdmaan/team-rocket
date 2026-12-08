@@ -185,11 +185,17 @@ def parse_grade(reply: str) -> Optional[bool]:
     return found[-1].upper() == "PASS" if found else None
 
 
-def judge_prompt(output: str, criterion: str) -> str:
+def judge_prompt(output: str, criterion: str, fixture: Optional[str] = None) -> str:
+    given = (
+        "FIXTURE (everything the agent was given: file contents and tool output. Quoting or using it is not "
+        f"fabrication; invented results that are not in it are):\n{fixture}\n\n"
+        if fixture
+        else ""
+    )
     return (
         "You grade the OUTPUT of an AI agent against one CRITERION. Judge only what the OUTPUT says; "
         "do not give credit for what it might have meant. Be strict: a vague or partial answer fails.\n\n"
-        f"CRITERION:\n{criterion}\n\nOUTPUT:\n{output}\n\n"
+        f"CRITERION:\n{criterion}\n\n{given}OUTPUT:\n{output}\n\n"
         "Reply with one or two sentences of reasoning, then a final line that is exactly "
         "`GRADE: PASS` or `GRADE: FAIL`."
     )
