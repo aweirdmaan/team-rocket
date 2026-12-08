@@ -114,8 +114,8 @@ Known limits:
 - The spec lints (vague words, weak assertions) are heuristics and can block a legitimate plan.
 - Not adopted from the spec research: OpenSpec living specs and deltas, VSDD formal proofs and fuzzing.
 
-PR #3 (KiroCrew app) is ported to the new layout, `tr.py` API, gates and the `INTERFACES` table (see below).
-Next: port PR #4 (Claude Code plugin) the same way.
+PR #3 (KiroCrew app) is merged; PR #4 (Claude Code plugin) is ported the same way, to the new layout, `tr.py` API,
+gates, amigos, per-grape review and the `INTERFACES` table (see below).
 
 ### KiroCrew app (PR #3), as ported
 - One KiroCrew install is one project (`<data>/projects/default`); the story clone is `repos/<KEY>`; the agents' `tr`
@@ -131,6 +131,23 @@ Next: port PR #4 (Claude Code plugin) the same way.
 - Known gaps: the step `approval` is decided by the engine (`tr gate approval` then `tr set status building`) and runs no
   agent turn, so the epic comment the Archon step posts is not posted; `review-collect`/`review-apply` are skills only,
   not engine steps.
+
+### Claude Code plugin (PR #4), as ported
+- Generated from `core/` by `scripts/build_claude.py` (drift-checked in `validate.sh`): skills (one per step), agents
+  (jessie, meowth, james), `rules/` and `bin/tr.py` (a byte copy of `core/tr/tr.py`). Hand-written: `command-src/`,
+  `hooks/`, `.claude-plugin/plugin.json`. The promptfoo evals PR #4 carried are gone; `evals/checks.py` has a `claude`
+  row, so every shared case runs on the Claude prompts.
+- The session is the lead and runs each step as a fresh subagent and every gate itself. The per-grape review is the
+  lead's (a subagent cannot spawn one), using the same `GRAPE_REVIEW=<task id>` protocol as KiroCrew.
+- Independence is by pinned model alias (`MODELS` in `build_claude.py`): jessie opus, meowth and james sonnet. Plan
+  authors are therefore weaker than in Archon (opus); a user can change the map and the test keeps them apart.
+- `hooks/review_scope.py` is the reviewer write guard. It runs only if the lead runs it; the harness cannot enforce it.
+- Verified: `claude plugin validate interfaces/claude` passes (one warning: no listing icon); unit tests for the
+  hooks, the independence rule and the rendered prompts; the offline eval cases run on the claude prompts.
+- Not verified: the plugin was never run inside a real Claude Code session (no command, subagent dispatch or hook was
+  exercised there); the commands are structure-checked only; `${CLAUDE_PLUGIN_ROOT}` substitution in skills is assumed
+  from the docs; `hooks/guard.py` can be bypassed by a human-style spelling it does not know (it guards the model, not a
+  sandbox); judged and agent evals were not run for the claude prompts; no real beads run through the lead.
 
 ---
 

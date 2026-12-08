@@ -27,6 +27,7 @@ BASELINE_FILE = HERE / "baseline.json"
 INTERFACES: Dict[str, str] = {
     "archon": ".archon/commands/team-rocket-{step}.md",
     "kirocrew": "interfaces/kirocrew/skills/team-rocket-{step}/SKILL.md",
+    "claude": "interfaces/claude/skills/team-rocket-{step}/SKILL.md",
 }
 SPLITS = ("dev", "holdout")
 SOURCES = ("synthetic", "real")

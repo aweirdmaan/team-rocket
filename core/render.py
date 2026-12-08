@@ -68,6 +68,34 @@ HOSTS: Dict[str, Dict[str, str]] = {
             "the task yet."
         ),
     },
+    # The Claude Code plugin: the lead (the main session) runs each step as a skill in a fresh subagent
+    # and hands the story id over in the prompt; a subagent cannot spawn another, so a grape review is
+    # a subagent the lead dispatches when an iteration asks for one (never the author's own).
+    "claude": {
+        "INPUT": "the task you were given",
+        "ARTIFACTS": ".team-rocket/runs/<story-id>",
+        "TR": 'python3 "${CLAUDE_PLUGIN_ROOT}/bin/tr.py"',
+        "RULES": "${CLAUDE_PLUGIN_ROOT}/rules",
+        "BEADS_ENV": (
+            "Use the repository's beads database (`bd`, from the repository root); "
+            "`export BEADS_DIR=<dir>` first if the project keeps it elsewhere."
+        ),
+        "LOOP_DONE": "ALL_TASKS_COMPLETE",
+        "MEMORY": "`bd remember` for cross-cutting insights",
+        "PROPOSAL": "label a beads issue `proposal`; `/team-rocket:proposals` shows it to the human to approve into memory.",
+        "KNOWLEDGE": "",
+        "STORY_ID_RULE": "Story id: given in your task (`story=<id>`).",
+        "STORY_ID_OUT": "End your reply with the line `STORY_ID=<id>` so the lead can carry it to the next step.",
+        "GRAPE_REVIEW_ASK": (
+            "End this iteration with the line `GRAPE_REVIEW=<task-id>` instead of closing: the lead then "
+            "dispatches jessie, a different agent on a different model, who writes `planning/grape-<task-id>.md`, "
+            "and starts a new turn for you with her findings."
+        ),
+        "GRAPE_CONFIRM_ASK": (
+            "The lead runs jessie's confirmation after your answers; do not run it, and do not close "
+            "the task yet."
+        ),
+    },
 }
 
 

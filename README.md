@@ -28,8 +28,10 @@ interfaces/archon/          workflows (the Archon glue)
 interfaces/kirocrew/         the KiroCrew App Kit app: a story Timeline, the pipeline engine, routes (backend/engine.py, routes.py)
   skills/ agents/ backend/tr.py backend/pipeline.json   GENERATED from core/ (python3 scripts/build_kirocrew.py)
   ui/                        the Timeline (Vite; dist/ is committed and checked in CI)
+interfaces/claude/          the Claude Code plugin: commands (command-src/), hooks (guard.py, review_scope.py), plugin.json
+  skills/ agents/ commands/ rules/ bin/   GENERATED from core/ (python3 scripts/build_claude.py)
 .archon/                    GENERATED from core/ + interfaces/archon/ (python3 scripts/build_archon.py)
-scripts/                    build_archon.py, build_kirocrew.py (both have --check), validate.sh
+scripts/                    build_archon.py, build_kirocrew.py, build_claude.py (all have --check), validate.sh
 evals/                      Inspect AI: step-prompt evals (tasks.py), shared cases, per-interface prompts
 tests/                      unit tests for tr.py, plus the deterministic gate cases (test_gate_cases.py)
 ```
@@ -157,6 +159,32 @@ cd evals && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 - [beads](https://github.com/steveyegge/beads) (`bd`)
 - `glab` or `gh` for the PR step
 - Python 3.9+ for `tr.py` (stdlib only)
+
+## Claude Code plugin
+
+`interfaces/claude/` is a Claude Code plugin over the same core. Try it in place with
+`claude --plugin-dir interfaces/claude`; the commands are namespaced `/team-rocket:`.
+
+| Command | What it runs |
+|---|---|
+| `/team-rocket:plan <key or description>` | gather ... grapes, the three amigos, `tr gate plan`; stops at the human approval gate |
+| `/team-rocket:implement <id>` | approval gate, handover, the implement loop with a review per grape, verify, fix, confirm, ship gate, PR, cites gate, report, retro |
+| `/team-rocket:dev-done <id>` | the dev-done gate, then `done` |
+| `/team-rocket:prove`, `/team-rocket:review`, `/team-rocket:proposals` | the optional proof, the PR review round, learning proposals into memory |
+
+The session is the lead. It runs each step as a skill in a fresh subagent (meowth plans, james builds, jessie reviews)
+and runs every gate itself, so it believes an exit code and never a subagent's word.
+
+- Work items live under `.team-rocket/projects/<project>/work-items/<KEY>/` in the repository, `tr` is the plugin's
+  `bin/tr.py`, and beads (`bd`) holds the work.
+- A subagent cannot spawn one, so the per-grape review is the lead's: an implement iteration ends with
+  `GRAPE_REVIEW=<task id>`; the lead dispatches jessie in review mode, james to answer, jessie in confirm mode, then
+  `tr gate grape-review`. `hooks/review_scope.py` snapshots git before and checks after, so a reviewer that edited
+  anything outside `planning/` is refused. It is a check the lead runs: Claude Code cannot scope one subagent's writes.
+- Independence is by pinned model: the agents carry `model: sonnet` (meowth, james) and `model: opus` (jessie), the
+  reverse of Archon's plan side and the same as its build side. `tests/test_claude_independence.py` fails if the
+  reviewer's model ever equals an author's. Agents pin an alias, never a model id.
+- `hooks/guard.py` (a PreToolUse hook) refuses any Bash command that runs `tr approve`: approval is the human's.
 
 ## KiroCrew app
 

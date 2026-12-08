@@ -1,0 +1,9 @@
+{
+  "name": "team-rocket",
+  "displayName": "Team Rocket",
+  "version": "3.0.0",
+  "description": "Plan with citations, build in grape-sized tasks, prove the result survives production, with the Meowth, Jessie and James subagents.",
+  "author": { "name": "team-rocket" },
+  "license": "MIT",
+  "keywords": ["planning", "delivery", "review", "subagents"]
+}

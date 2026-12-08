@@ -36,6 +36,11 @@ class CaseTests(unittest.TestCase):
         self.assertIn("grape-review.sh", archon)
         self.assertIn("GRAPE_REVIEW=<task-id>", kiro)
         self.assertNotIn("grape-review.sh", kiro)
+        claude = checks.step_prompt("claude", "implement")
+        self.assertIn("GRAPE_REVIEW=<task-id>", claude)
+        self.assertIn("dispatches jessie", claude)
+        self.assertNotIn("grape-review.sh", claude)
+        self.assertIn("${CLAUDE_PLUGIN_ROOT}/bin/tr.py", claude)
 
     def test_every_case_tells_its_good_answer_from_its_bad_one_without_a_model(self):
         # The string and review checks alone must accept `good` and reject `bad`; the rubric judge is
