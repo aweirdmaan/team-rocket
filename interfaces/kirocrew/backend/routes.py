@@ -88,11 +88,14 @@ def ensure_beads(beads: Path) -> None:
     beads.mkdir(parents=True, exist_ok=True)
     beads.chmod(0o700)
     env = {**os.environ, "BEADS_DIR": str(beads)}
-    done = subprocess.run(
-        ["bd", "init", "--non-interactive", "--quiet", "--prefix", "tr", "--role", "maintainer",
-         "--skip-agents", "--skip-hooks"],
-        cwd=str(beads.parent), env=env, capture_output=True, text=True, timeout=120,
-    )
+    try:
+        done = subprocess.run(
+            ["bd", "init", "--non-interactive", "--quiet", "--prefix", "tr", "--role", "maintainer",
+             "--skip-agents", "--skip-hooks"],
+            cwd=str(beads.parent), env=env, capture_output=True, text=True, timeout=120,
+        )
+    except FileNotFoundError:
+        return  # bd is not installed: the steps that need it fail with their own message, and tests need no tracker
     if done.returncode != 0 and not (beads / "metadata.json").exists():
         raise RuntimeError(f"bd init failed: {(done.stderr or done.stdout).strip()[:300]}")
 
