@@ -48,6 +48,7 @@ class Pipeline:
         self._state_file = story_dir / "pipeline-state.json"
         self._pause = False
         self._turns = 0
+        self._resumed: dict = {"state": "idle", "step": "", "reason": ""}
 
     # ---- state -------------------------------------------------------------
 
@@ -72,7 +73,7 @@ class Pipeline:
     async def play(self) -> dict:
         """Run from the stored step until a stop. Returns the final state."""
         self._pause = False
-        cur = self.read()
+        cur = self._resumed = self.read()  # what play found, before this run overwrites it with "running"
         if cur["state"] == "done":
             return cur
         step = cur["step"] if cur["step"] in self.steps else self.steps[0]
@@ -161,7 +162,7 @@ class Pipeline:
             except (ValueError, OSError, subprocess.SubprocessError) as exc:
                 return self._write("needs_human", step, f"cannot prepare the repository: {exc}")
         if step == "approval":
-            return self._approval()
+            return await self._approval()
         if step == "implement":
             return await self._implement()
         await self._turn(step, "The input is in input.md in the work item directory." if step == "gather" else "")
@@ -183,11 +184,17 @@ class Pipeline:
             return self._write("awaiting_approval", "approval", "answer questions.md, then approve")
         return None
 
-    def _approval(self) -> Optional[dict]:
+    async def _approval(self) -> Optional[dict]:
         try:
             self.tr.gate_approval(self.dir)
         except self.tr.GateFailure as exc:
-            return self._write("awaiting_approval", "approval", str(exc))
+            reason = str(exc)
+            prev = self._resumed
+            if (prev["state"], prev["reason"]) != ("awaiting_approval", reason):
+                # The approval skill posts the plan summary and the refusal on the epic. Once per
+                # distinct refusal: pressing play again while nothing changed must not repeat it.
+                await self._turn("approval", f"The gate refused: {reason}")
+            return self._write("awaiting_approval", "approval", reason)
         try:
             self.tr.transition(self.dir, "building", self.bd)  # the status follows the approval
         except self.tr.GateFailure as exc:
@@ -201,6 +208,32 @@ class Pipeline:
         except self.tr.GateFailure as exc:
             return self._write("needs_human", step, str(exc))
         return None
+
+    # ---- review round ------------------------------------------------------
+
+    async def review_round(self, pr: str) -> dict:
+        """Process the human comments on a PR: collect them as subtasks, apply the approved ones.
+
+        Outside the pipeline, as the Archon `team-rocket-review` workflow is: it never moves the
+        pipeline state. `tr gate dev-done` is the verdict, since a review subtask still owed fails it.
+        """
+        state_file = self.dir / "review-state.json"
+
+        def write(ok: Optional[bool], reason: str) -> dict:
+            data = {"state": "running" if ok is None else ("done" if ok else "needs_human"), "reason": reason}
+            state_file.write_text(json.dumps(data), encoding="utf-8")
+            return data
+
+        write(None, "")
+        try:
+            await self._turn("review-collect", f"pr={pr}.")
+            await self._turn("review-apply", f"pr={pr}.")
+            self.tr.gate_dev_done(self.dir, self.tr.story_epic(self.dir), self.bd)
+        except self.tr.GateFailure as exc:
+            return write(False, str(exc))
+        except Exception as exc:  # a refused turn must not leave "running" behind
+            return write(False, f"{type(exc).__name__}: {exc}")
+        return write(True, "")
 
     # ---- implement ---------------------------------------------------------
 

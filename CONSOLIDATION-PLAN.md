@@ -128,9 +128,11 @@ gates, amigos, per-grape review and the `INTERFACES` table (see below).
 - Not verified: never run inside a real KiroCrew host (routes tested against aiohttp with a fake `ctx`); the engine is
   only unit-tested with a fake `run_turn`; the Timeline UI shows the new steps but was not exercised in a browser; the
   `agents` and judged evals were not run for the kirocrew prompts; no real beads db run through the engine.
-- Known gaps: the step `approval` is decided by the engine (`tr gate approval` then `tr set status building`) and runs no
-  agent turn, so the epic comment the Archon step posts is not posted; `review-collect`/`review-apply` are skills only,
-  not engine steps.
+- The `approval` step: the engine decides it from `tr gate approval` (then `tr set status building`), and runs the
+  approval skill only when the gate refuses with a new reason, so the epic comment is posted once per refusal.
+- Review comments: a separate action, outside the pipeline like Archon's `team-rocket-review`. The Timeline's
+  "Process review comments" (done stories, needs a PR URL) runs review-collect, then review-apply, then
+  `tr gate dev-done`; its result is in `review-state.json`.
 
 ### Claude Code plugin (PR #4), as ported
 - Generated from `core/` by `scripts/build_claude.py` (drift-checked in `validate.sh`): skills (one per step), agents

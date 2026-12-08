@@ -15,6 +15,8 @@ app and the Claude Code plugin.
   enforced by `tests/test_claude_independence.py`). The lead runs every gate and a review per grape
   (`hooks/review_scope.py` refuses a reviewer that edited outside `planning/`); a PreToolUse hook (`hooks/guard.py`)
   refuses `tr approve`. `core/render.py` ships a `claude` host table; `evals/checks.py` `INTERFACES` has a claude row.
+- KiroCrew app: the approval step posts its refusal on the epic (once per refusal), and a done story can run a review
+  round (`POST /stories/{story}/reviews`: review-collect, review-apply, dev-done gate).
 - KiroCrew app (`interfaces/kirocrew/`): a story Timeline on the App Kit, generated skills and agents from
   `core/`, and a pipeline engine (`core/pipeline.json`) that runs the plan, the three amigos, the build loop with a
   per-grape review by a separate agent, the ship gate, PR cites gate and dev-done, deciding every advance from `tr`.

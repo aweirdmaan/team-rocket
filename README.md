@@ -199,4 +199,5 @@ agent turn per step, and decides every advance from `tr` gates, never from what 
   different pinned model; `tests/test_kirocrew_independence.py` enforces that and fails if a pinned model ever matches.
 - Create a story from the Timeline with a Jira key or a description, plus the repository to clone (a path or URL).
 - The Timeline answers questions (`tr answer`), approves the plan (owner only), plays and pauses each story, and decides
-  learning proposals into native lessons.
+  learning proposals into native lessons. Once a story is done it can also process a PR's human review comments
+  (review-collect, review-apply, then the dev-done gate), outside the main pipeline.

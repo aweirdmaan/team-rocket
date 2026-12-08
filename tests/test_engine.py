@@ -181,13 +181,17 @@ class PlanTests(Harness):
 
 
 class BuildTests(Harness):
-    def test_unapproved_plan_does_not_start_the_build(self):
+    def test_unapproved_plan_does_not_start_the_build_and_posts_the_refusal_once(self):
         self.at("approval")
-        self.refuse["approval"] = ["awaiting human approval"]
+        self.refuse["approval"] = ["awaiting human approval"] * 2
         out = self.play()
         self.assertEqual(out["state"], "awaiting_approval")
         self.assertIn("awaiting human approval", out["reason"])
-        self.assertEqual(self.calls, [])
+        self.assertEqual([(c[0], c[1]) for c in self.calls], [("meowth", "approval")])  # the epic comment
+        self.assertIn("awaiting human approval", self.calls[0][3])
+        self.assertNotIn("transition:building", self.gate_calls)
+        self.play()  # play again with nothing changed: no second comment
+        self.assertEqual(self.steps(), ["approval"])
 
     def test_approved_plan_runs_the_build_to_done_through_every_gate(self):
         self.at("approval")
@@ -275,6 +279,47 @@ class BuildTests(Harness):
         self.hooks["dev-done"] = self.verdict("dev-done-verdict")
         self.assertEqual(self.play(self.pipe(self.work))["state"], "done")
         self.assertIn("transition:done", self.gate_calls)
+
+
+class ReviewRoundTests(Harness):
+    def round(self):
+        self.write_epic()
+        return asyncio.run(self.pipe(self.work).review_round("https://example/pr/1"))
+
+    def state(self):
+        return json.loads((self.dir / "review-state.json").read_text())
+
+    def test_collect_then_apply_then_the_dev_done_gate_decides(self):
+        out = self.round()
+        self.assertEqual([(c[0], c[1]) for c in self.calls], [("meowth", "review-collect"), ("james", "review-apply")])
+        self.assertIn("pr=https://example/pr/1", self.calls[0][3])
+        self.assertEqual(out["state"], "done")
+        self.assertEqual(self.state()["state"], "done")
+
+    def test_a_subtask_still_owed_stops_the_round_for_a_human(self):
+        class Owed(GateTr):
+            def gate_dev_done(self, d, epic, run):
+                raise tr.GateFailure("R1 is still open")
+
+        self.write_epic()
+        p = engine.Pipeline(self.dir, self.run_dir, self.run_turn, Owed(self), PIPELINE, bd=self.bd, work_dir=self.work)
+        out = asyncio.run(p.review_round("u"))
+        self.assertEqual((out["state"], out["reason"]), ("needs_human", "R1 is still open"))
+
+    def test_a_round_never_moves_the_pipeline_state(self):
+        self.at("dev-done")
+        before = (self.dir / "pipeline-state.json").read_text()
+        self.round()
+        self.assertEqual((self.dir / "pipeline-state.json").read_text(), before)
+
+    def test_a_raised_turn_is_reported_not_left_running(self):
+        async def boom(label, text, agent):
+            raise RuntimeError("agent refused")
+
+        self.write_epic()
+        out = asyncio.run(self.pipe(self.work, run_turn=boom).review_round("u"))
+        self.assertEqual(out["state"], "needs_human")
+        self.assertIn("agent refused", out["reason"])
 
 
 class GrapeReviewTests(Harness):
@@ -405,12 +450,16 @@ class RealGateTests(unittest.TestCase):
     def test_an_unapproved_plan_waits_at_the_real_approval_gate(self):
         self.dir.joinpath("pipeline-state.json").write_text(json.dumps({"state": "paused", "step": "approval", "reason": ""}))
 
+        seen = []
+
         async def turn(label, text, agent):
-            raise AssertionError("no turn may run before approval")
+            seen.append(text.split("skill team-rocket-")[1].split(".")[0])
+            return ""
 
         p = engine.Pipeline(self.dir, self.root / "runs" / "S-1", turn, tr, PIPELINE, bd=lambda a: "[]")
         out = asyncio.run(p.play())
         self.assertEqual((out["state"], out["step"]), ("awaiting_approval", "approval"))
+        self.assertEqual(seen, ["approval"])  # only the epic comment; no build step ran
 
     def test_a_grape_review_that_wrote_no_file_cannot_pass(self):
         with self.assertRaises(tr.GateFailure):
