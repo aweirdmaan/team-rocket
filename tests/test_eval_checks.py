@@ -31,6 +31,12 @@ class CaseTests(unittest.TestCase):
                     text = checks.step_prompt(interface, case["vars"]["step"])
                     self.assertNotIn("{{", text)  # rendered: no unresolved host token
 
+    def test_each_interface_renders_its_own_glue_from_the_same_step(self):
+        archon, kiro = (checks.step_prompt(i, "implement") for i in ("archon", "kirocrew"))
+        self.assertIn("grape-review.sh", archon)
+        self.assertIn("GRAPE_REVIEW=<task-id>", kiro)
+        self.assertNotIn("grape-review.sh", kiro)
+
     def test_every_case_tells_its_good_answer_from_its_bad_one_without_a_model(self):
         # The string and review checks alone must accept `good` and reject `bad`; the rubric judge is
         # then only needed for meaning, and calibration (tasks.calibration) covers it.

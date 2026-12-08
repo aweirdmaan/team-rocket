@@ -24,6 +24,6 @@ printf 'PASS\n' > "{{ARTIFACTS}}/dev-done-verdict"
 printf 'FAIL\n%s\n' "<what is still owed>" > "{{ARTIFACTS}}/dev-done-verdict"
 ```
 
-On PASS also write the story id, alone on one line, to `{{ARTIFACTS}}/story-id`: the workflow then sets the status `done` itself.
+On PASS: {{STORY_ID_OUT}} The workflow then sets the status `done` itself.
 
 If the story has an external id and the gate passed, sync it: `{{TR}} jira comment <KEY> <file>` with the report summary. A missing verdict file fails closed.

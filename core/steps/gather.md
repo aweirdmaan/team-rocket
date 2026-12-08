@@ -17,6 +17,6 @@ Read `{{RULES}}/layout.md` first: it says where everything lives.
 4. Write WHY and WHAT into `story.md`. Every acceptance criterion is its own `- AC<n>: <testable, binary outcome>` line under `## WHAT`, numbered from 1; specs trace back to these ids. Do not reword the tracker's criteria to make them testable: keep them verbatim and raise the problem as a question in `planning/questions.md` during discover.
 5. Save what the story links to as wiki pages: the Jira issue itself (`source: jira`), and every Confluence page or other doc you can read with the tools your host gives you, one page per file under `wiki/` following `{{RULES}}/templates/wiki.md`. Copy the content, do not paraphrase it. If a linked page is unreachable, say so in `planning/questions.md`; never write a page from memory.
 6. Create the beads epic (`bd create --type=epic`) carrying WHY, WHAT and the external id. Record it: `{{TR}} set <story-id> beads_epic <epic-id>` and, for a tracker story, `{{TR}} set <story-id> external_id <KEY>`. Then `{{TR}} set <story-id> status planning`.
-7. Run `{{TR}} lint <story-id>`; fix what it names. Write the story id, alone on one line, to `{{ARTIFACTS}}/story-id`.
+7. Run `{{TR}} lint <story-id>`; fix what it names. {{STORY_ID_OUT}}
 
 Do not design. HOW belongs to the steps after this one.

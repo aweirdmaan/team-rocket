@@ -27,6 +27,6 @@ printf 'PASS\n' > "$ARTIFACTS_DIR/dev-done-verdict"
 printf 'FAIL\n%s\n' "<what is still owed>" > "$ARTIFACTS_DIR/dev-done-verdict"
 ```
 
-On PASS also write the story id, alone on one line, to `$ARTIFACTS_DIR/story-id`: the workflow then sets the status `done` itself.
+On PASS: Write the story id, alone on one line, to `$ARTIFACTS_DIR/story-id`. The workflow then sets the status `done` itself.
 
 If the story has an external id and the gate passed, sync it: `python3 .archon/team-rocket/tr.py jira comment <KEY> <file>` with the report summary. A missing verdict file fails closed.

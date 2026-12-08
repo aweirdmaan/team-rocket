@@ -14,7 +14,7 @@ You are building the evidence the whole plan stands on. A plan built on a guess 
 
 ## Find the sources, do not glob for them
 
-1. The wiki: run `{{TR}} wiki <story-id>`. It lists every page with its source and one-line summary. Open every page whose summary could bear on the story, and any page that a page you opened links to. Use `--grep <term>` to find pages by what they mention. A page you did not open must be one you can say why.
+1. The wiki: run `{{TR}} wiki <story-id>`. It lists every page with its source and one-line summary. Open every page whose summary could bear on the story, and any page that a page you opened links to. Use `--grep <term>` to find pages by what they mention. A page you did not open must be one you can say why.{{KNOWLEDGE}}
 2. The code: `{{TR}} path <story-id> repos` is the directory of clones; `repos` in `story.md` names the ones this story touches. Read the code the story touches, its callers (grep for every symbol you will change), its siblings that do similar work, its tests, and `git log` on the files it touches for the reason they look the way they do.
 3. The tracker: comments and linked issues on the epic and on the external id.
 

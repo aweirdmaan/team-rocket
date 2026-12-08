@@ -27,4 +27,4 @@ printf 'PASS\n' > "$ARTIFACTS_DIR/approve-verdict"        # the gate passed
 printf 'FAIL\n%s\n' "<the gate's reason>" > "$ARTIFACTS_DIR/approve-verdict"
 ```
 
-On PASS also write the story id to `$ARTIFACTS_DIR/story-id`. Handover copies the answers onto the tasks. A missing verdict file fails closed.
+On PASS: Write the story id, alone on one line, to `$ARTIFACTS_DIR/story-id`. Handover copies the answers onto the tasks. A missing verdict file fails closed.

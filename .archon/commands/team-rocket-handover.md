@@ -22,4 +22,4 @@ Then run `python3 .archon/team-rocket/tr.py gate handover <story-id> --epic <epi
 
 If the story has an external id, post the approved plan summary there: `python3 .archon/team-rocket/tr.py jira comment <KEY> <file>`.
 
-Write the story id to `$ARTIFACTS_DIR/story-id`.
+Write the story id, alone on one line, to `$ARTIFACTS_DIR/story-id`.
