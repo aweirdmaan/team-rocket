@@ -25,7 +25,11 @@ core/                       the process. Interfaces only add glue.
   tr/tr.py                  the deterministic half: gates, approval, Jira, loop status
   render.py                 fills a step's tokens for a host
 interfaces/archon/          workflows (the Archon glue)
+interfaces/kirocrew/         the KiroCrew App Kit app: a story Timeline, the pipeline engine, routes (backend/engine.py, routes.py)
+  skills/ agents/ backend/tr.py backend/pipeline.json   GENERATED from core/ (python3 scripts/build_kirocrew.py)
+  ui/                        the Timeline (Vite; dist/ is committed and checked in CI)
 .archon/                    GENERATED from core/ + interfaces/archon/ (python3 scripts/build_archon.py)
+scripts/                    build_archon.py, build_kirocrew.py (both have --check), validate.sh
 evals/                      Inspect AI: step-prompt evals (tasks.py), shared cases, per-interface prompts
 tests/                      unit tests for tr.py, plus the deterministic gate cases (test_gate_cases.py)
 ```
@@ -153,3 +157,18 @@ cd evals && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 - [beads](https://github.com/steveyegge/beads) (`bd`)
 - `glab` or `gh` for the PR step
 - Python 3.9+ for `tr.py` (stdlib only)
+
+## KiroCrew app
+
+`interfaces/kirocrew/` is an App Kit app over the same core. Install it from a local path (`kirocrew app ...`).
+One install is one team-rocket project: `<app data>/projects/default/{repos,work-items/<KEY>}`, and a story's clone is
+`repos/<KEY>`. `backend/engine.py` runs `core/pipeline.json` (the same step list, roles and gates every host uses), one
+agent turn per step, and decides every advance from `tr` gates, never from what an agent says.
+
+- A grape review is a turn the engine runs: the implement iteration ends with `GRAPE_REVIEW=<task id>`; the engine runs
+  jessie in review mode, an author turn that answers her findings, jessie in confirm mode, then `tr gate grape-review`.
+- The agents carry `model: auto`, so the reviewer is a different agent (jessie) from the authors (meowth, james), not a
+  different pinned model; `tests/test_kirocrew_independence.py` enforces that and fails if a pinned model ever matches.
+- Create a story from the Timeline with a Jira key or a description, plus the repository to clone (a path or URL).
+- The Timeline answers questions (`tr answer`), approves the plan (owner only), plays and pauses each story, and decides
+  learning proposals into native lessons.

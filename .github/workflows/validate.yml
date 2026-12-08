@@ -15,8 +15,8 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.x"
-      - name: Install PyYAML
-        run: pip install pyyaml
+      - name: Install PyYAML and aiohttp (the KiroCrew route tests)
+        run: pip install pyyaml aiohttp
       - name: Validate
         run: make validate
 
@@ -34,3 +34,17 @@ jobs:
         run: pip install -r evals/requirements.txt
       - name: Case, task and report tests
         run: python -m unittest discover -s tests -p "test_eval_checks.py" && python -m unittest discover -s tests -p "test_inspect_tasks.py"
+
+  kirocrew-ui:
+    # The Timeline's own tests and build; the committed dist must be what the source builds.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Test and build
+        working-directory: interfaces/kirocrew/ui
+        run: npm ci --no-audit --no-fund && npm test && npm run build
+      - name: dist matches the source
+        run: git diff --exit-code -- interfaces/kirocrew/ui/dist

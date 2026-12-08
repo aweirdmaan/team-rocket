@@ -114,8 +114,23 @@ Known limits:
 - The spec lints (vague words, weak assertions) are heuristics and can block a legitimate plan.
 - Not adopted from the spec research: OpenSpec living specs and deltas, VSDD formal proofs and fuzzing.
 
-Next: rebase PR #3 (KiroCrew plugin) and PR #4 (Claude Code plugin) onto main and adapt them to the new layout,
-`tr.py` API, gates and the `INTERFACES` table in `evals/checks.py`.
+PR #3 (KiroCrew app) is ported to the new layout, `tr.py` API, gates and the `INTERFACES` table (see below).
+Next: port PR #4 (Claude Code plugin) the same way.
+
+### KiroCrew app (PR #3), as ported
+- One KiroCrew install is one project (`<data>/projects/default`); the story clone is `repos/<KEY>`; the agents' `tr`
+  is aimed there by their conventions. Stories are created on the Timeline with a repo path or URL (`repo-source`).
+- The engine runs `core/pipeline.json` with its gates. The per-grape review is engine-run: the iteration ends with
+  `GRAPE_REVIEW=<task id>`, then review (jessie), answers (author), confirm (jessie), `tr gate grape-review`, with one
+  reopened round.
+- Independence is by agent identity (`model: auto` is required, no model id may be hardcoded): reviewers are jessie,
+  authors are meowth and james. A pinned-model difference is not available without host support.
+- Not verified: never run inside a real KiroCrew host (routes tested against aiohttp with a fake `ctx`); the engine is
+  only unit-tested with a fake `run_turn`; the Timeline UI shows the new steps but was not exercised in a browser; the
+  `agents` and judged evals were not run for the kirocrew prompts; no real beads db run through the engine.
+- Known gaps: the step `approval` is decided by the engine (`tr gate approval` then `tr set status building`) and runs no
+  agent turn, so the epic comment the Archon step posts is not posted; `review-collect`/`review-apply` are skills only,
+  not engine steps.
 
 ---
 

@@ -18,8 +18,30 @@ bad()  { printf 'FAIL  %s\n' "$1"; fail=1; }
 echo "== .archon/ is generated from core/ =="
 if python3 scripts/build_archon.py --check; then ok ".archon matches core/ + interfaces/archon/"; else bad ".archon drifted: run python3 scripts/build_archon.py"; fi
 
+echo "== interfaces/kirocrew/ is generated from core/ =="
+if python3 scripts/build_kirocrew.py --check; then ok "interfaces/kirocrew matches core/"; else bad "kirocrew drifted: run python3 scripts/build_kirocrew.py"; fi
+
 echo "== no unresolved {{TOKENS}} in generated prompts =="
-if grep -rn '{{[A-Z_]*}}' .archon/commands >/dev/null 2>&1; then bad "unresolved token in .archon/commands"; else ok "all tokens resolved"; fi
+if grep -rn --include=SKILL.md --include='*.json' '{{[A-Z_]*}}' interfaces/kirocrew/skills interfaces/kirocrew/agents >/dev/null 2>&1 || grep -rn '{{[A-Z_]*}}' .archon/commands >/dev/null 2>&1; then bad "unresolved token in a generated prompt"; else ok "all tokens resolved"; fi
+
+echo "== kirocrew app.json lists every agent, skill and the built UI =="
+if python3 - <<'PY'
+import json, sys
+from pathlib import Path
+app = Path("interfaces/kirocrew")
+m = json.loads((app / "app.json").read_text())
+want = {f"agents/{p.name}" for p in (app / "agents").glob("*.json")} | {
+    f"skills/{p.name}" for p in (app / "skills").iterdir() if p.is_dir()
+}
+have = set(m["agents"]) | set(m["skills"])
+for x in sorted(want ^ have):
+    print("app.json mismatch:", x, file=sys.stderr)
+if not (app / "ui" / m["ui"]["entry"]).is_file():
+    print("built UI missing:", m["ui"]["entry"], file=sys.stderr)
+    sys.exit(1)
+sys.exit(1 if want ^ have else 0)
+PY
+then ok "app.json"; else bad "app.json out of step with agents/skills/ui"; fi
 
 echo "== unit tests =="
 if python3 -m unittest discover -s tests >/dev/null 2>&1; then ok "tests/"; else bad "tests/ (run: python3 -m unittest discover -s tests)"; fi
