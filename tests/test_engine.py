@@ -133,6 +133,103 @@ class Harness(unittest.TestCase):
 
 
 class PlanTests(Harness):
+    def test_each_turn_carries_its_skills_instructions_so_no_tool_is_needed_to_read_them(self):
+        self.play()
+        gather = self.calls[0][3]
+        self.assertTrue(gather.startswith("Follow the skill team-rocket-gather. story=S-1."))
+        self.assertIn("Do not try to fetch it with a tool", gather)
+        self.assertIn("Create the beads epic", gather)  # the skill's own step 6
+        self.assertNotIn("GENERATED from core/steps", gather)
+        self.assertNotIn("always: false", gather)  # no frontmatter
+        for _, _, _, text in self.calls:
+            self.assertIn("The skill's instructions follow in full", text)
+
+    def test_every_turn_is_logged_for_the_boards_live_tab(self):
+        self.play()
+        rows = [json.loads(l) for l in (self.run_dir / "turns.jsonl").read_text().splitlines()]
+        gather = [r for r in rows if r["step"] == "gather"]
+        self.assertEqual([r["event"] for r in gather], ["start", "end"])
+        self.assertEqual(gather[1]["status"], "completed")
+
+    def test_the_engine_writes_a_leveled_log_for_the_viewer(self):
+        out = self.play()  # gather records no epic here: the run stops with a warning
+        rows = [json.loads(l) for l in (self.run_dir / "log.jsonl").read_text().splitlines()]
+        levels = {r["level"] for r in rows}
+        self.assertTrue({"info", "debug", "warn"} <= levels, levels)
+        started = [r for r in rows if r["step"] == "gather" and "started turn" in r["msg"]]
+        self.assertEqual(started[0]["try"], 0)
+        self.assertTrue(any(r["level"] == "warn" and out["reason"] in r["msg"] for r in rows))
+
+    def ask(self, answered):
+        def write(_):
+            self.write_epic()
+            q = self.dir / "planning"
+            q.mkdir(exist_ok=True)
+            q.joinpath("questions.md").write_text(
+                "## Q1 Which system?\nEvidence: none.\n> Answer: " + ("tr" if answered else "") + "\n")
+        return write
+
+    def test_open_questions_stop_the_plan_before_anything_is_designed_on_them(self):
+        self.hooks["gather"] = self.write_epic
+        self.hooks["discover"] = self.ask(False)
+        out = self.play()
+        self.assertEqual((out["state"], out["step"]), ("needs_human", "challenge"))
+        self.assertIn("answer the open questions", out["reason"])
+        self.assertNotIn("design", self.steps())
+        self.assertNotIn("challenge", self.steps())
+
+    def test_a_question_raised_by_any_later_planning_step_stops_the_next_one(self):
+        self.hooks["gather"] = self.write_epic
+        self.hooks["design"] = self.ask(False)
+        out = self.play()
+        self.assertEqual(out["state"], "needs_human")
+        self.assertIn("answer the open questions", out["reason"])
+        self.assertEqual(self.steps()[-1], "design")
+        self.assertNotIn("critique", self.steps())
+
+    def test_answered_questions_let_the_plan_continue_past_the_stop(self):
+        self.hooks["gather"] = self.write_epic
+        self.hooks["discover"] = self.ask(False)
+        self.play()
+        self.dir.joinpath("planning", "questions.md").write_text("## Q1 Which system?\nEvidence: none.\n> Answer: tr\n")
+        self.calls.clear()
+        out = self.play()
+        self.assertEqual(self.steps()[0], "challenge")
+        self.assertIn("design", self.steps())
+        self.assertNotEqual((out["state"], out["step"]), ("needs_human", "challenge"))
+
+    def test_a_replay_after_a_stop_is_the_next_try_not_try_one_again(self):
+        self.hooks["gather"] = self.write_epic
+        self.play()
+        self.at("gather")
+        self.play()
+        rows = [json.loads(l) for l in (self.run_dir / "log.jsonl").read_text().splitlines()]
+        tries = sorted({r["try"] for r in rows if r["step"] == "gather" and "started turn" in r["msg"]})
+        self.assertEqual(tries, [0, 1])
+
+    def test_the_running_line_of_a_replay_does_not_join_the_previous_tries_tab(self):
+        self.hooks["gather"] = self.write_epic
+        self.play()
+        self.at("gather")
+        self.play()
+        rows = [json.loads(l) for l in (self.run_dir / "log.jsonl").read_text().splitlines()]
+        running = [r for r in rows if r["step"] == "gather" and r["msg"] == "running"]
+        self.assertTrue(all(r["try"] is None for r in running), running)
+
+    def test_turn_numbers_keep_counting_across_runs(self):
+        self.hooks["gather"] = self.write_epic
+        self.play()
+        self.at("gather")
+        self.play()
+        starts = [json.loads(l)["n"] for l in (self.run_dir / "turns.jsonl").read_text().splitlines() if '"start"' in l and '"gather"' in l]
+        self.assertEqual(len(starts), len(set(starts)), starts)
+
+    def test_events_after_a_turn_carry_that_turns_try(self):
+        self.play()  # gather records no epic: the stop is logged after its turn
+        rows = [json.loads(l) for l in (self.run_dir / "log.jsonl").read_text().splitlines()]
+        stop = [r for r in rows if r["step"] == "gather" and r["level"] == "warn"]
+        self.assertTrue(stop and all(r["try"] == 0 for r in stop), stop)
+
     def test_plan_runs_in_order_with_the_right_agents_then_waits_for_approval(self):
         self.hooks["gather"] = self.write_epic
         out = self.play()
@@ -392,7 +489,7 @@ class GrapeReviewTests(Harness):
         self.assertNotIn("grape-review", self.steps())
 
     def test_two_grapes_in_one_reply_are_each_reviewed_once(self):
-        self.hooks["implement"] = lambda text: "" if "Answer" in text else "GRAPE_REVIEW=t1\nGRAPE_REVIEW=t2\nGRAPE_REVIEW=t1\n"
+        self.hooks["implement"] = lambda text: "" if text.startswith("Follow the skill team-rocket-implement. story=S-1. Answer the findings") else "GRAPE_REVIEW=t1\nGRAPE_REVIEW=t2\nGRAPE_REVIEW=t1\n"
         self.status = ["COMPLETE"]
         self.run_implement()
         self.assertEqual([c for c in self.gate_calls if c.startswith("grape:")], ["grape:t1", "grape:t2"])
@@ -488,12 +585,11 @@ class WorkdirTests(Harness):
         self.assertEqual(branch, "team-rocket/S-1")
         self.assertEqual(self.work, tr.path_of(self.dir, "repos") / "S-1")
 
-    def test_a_story_with_no_repo_source_stops_for_a_human_before_discover(self):
-        self.hooks["gather"] = self.write_epic
+    def test_a_story_with_no_workspace_repo_stops_for_a_human_before_any_agent_runs(self):
         out = self.play(self.pipe(self.work))
-        self.assertEqual((out["state"], out["step"]), ("needs_human", "discover"))
+        self.assertEqual((out["state"], out["step"]), ("needs_human", "gather"))
         self.assertIn(engine.REPO_SOURCE, out["reason"])
-        self.assertNotIn("discover", self.steps())
+        self.assertEqual(self.steps(), [])  # gather is scoped to the workspace too: nothing runs without one
 
     def test_an_unclonable_repo_stops_for_a_human(self):
         (self.dir / engine.REPO_SOURCE).write_text("/no/such/repo\n")
@@ -527,3 +623,26 @@ class PauseTests(Harness):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GraphDefinitionTests(unittest.TestCase):
+    """core/pipeline.json's `graph` is what the board draws: it must agree with the order the engine runs."""
+
+    def test_the_drawn_graph_agrees_with_the_engines_order(self):
+        steps = PIPELINE["plan"] + PIPELINE["build"]
+        g = PIPELINE["graph"]
+        extra = set(g["extra"])
+        self.assertFalse(extra & set(steps), "an extra node is not an engine step")
+        known = set(steps) | extra
+        order = {s: i for i, s in enumerate(steps)}
+        for node, preds in g["depends_on"].items():
+            self.assertIn(node, known, node)
+            for p in preds:
+                self.assertIn(p, known, f"{node} depends on unknown {p}")
+                if node in order and p in order:
+                    self.assertLess(order[p], order[node], f"{node} would run before its dependency {p}")
+        for loop in g["loops"]:
+            self.assertIn(loop["from"], known)
+            self.assertIn(loop["to"], known)
+        for node in extra:  # a node the engine does not run must hang off something
+            self.assertIn(node, g["depends_on"])

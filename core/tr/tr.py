@@ -308,6 +308,8 @@ def lint_item(d: Path) -> List[str]:
     for p in sorted((d / "wiki").glob("**/*.md")):
         check(p, "wiki")
     for p in sorted((d / "planning").glob("*.md")):
+        if p.name == "approval.md":
+            continue  # the owner's approval record: it must start with APPROVED, so it has no frontmatter to lint
         want = p.stem if p.stem in PLANNING_KINDS else None
 
         def planning_extra(meta: Dict[str, object], want: Optional[str] = want, name: str = p.stem) -> List[str]:
@@ -741,6 +743,9 @@ def review_problems(d: Path, kind: str, stem: Optional[str] = None) -> List[str]
     return problems
 
 
+_OUTSIDE_REPO = re.compile(r"(?i)\boutside (?:the )?repo\b[^\n]*?[:\s]\s*\S*/\S+")
+
+
 def fix_commit_problems(d: Path, findings: Sequence[Dict[str, str]], name: str = "verify") -> List[str]:
     """A fixed finding names the commit that fixed it, and that commit exists in a checked-out repo."""
     repos = [p for p in sorted((d.parent.parent / "repos").glob("*")) if (p / ".git").exists()] if (d.parent.parent / "repos").is_dir() else []
@@ -750,8 +755,10 @@ def fix_commit_problems(d: Path, findings: Sequence[Dict[str, str]], name: str =
         if verb.strip().upper() != "ACCEPTED" or not rest.strip():
             continue
         shas = _SHA.findall(rest)
+        if not shas and _OUTSIDE_REPO.search(rest):
+            continue  # the fix lives in a file the repo does not track (a checker in the runs directory): the reviewer re-runs it
         if not shas:
-            out.append(f"{name} {f['id']} is ACCEPTED without the fixing commit: name its sha")
+            out.append(f"{name} {f['id']} is ACCEPTED without the fixing commit: name its sha, or say `outside the repo: <path>` for a file the repo does not track")
         elif repos and not any(_git_ok(r, "cat-file", "-e", sha + "^{commit}") for r in repos for sha in shas):
             out.append(f"{name} {f['id']} names commit {shas[0]}, which is in no repos/ checkout")
     return out
@@ -1360,6 +1367,49 @@ def _grape_titles(d: Path) -> Dict[str, Tuple[str, bool]]:
     return out
 
 
+HISTORY_DIR = "history"  # planning/history/<stamp>/{planning,specs}: earlier plans, kept when a story is replanned
+
+
+def archive_plan(d: Path, stamp: str) -> Optional[Path]:
+    """Copy the current plan (planning/*.md and specs/*.md) to planning/history/<stamp>/ and return it; None if there is none."""
+    files = [p for sub in ("planning", "specs") for p in sorted((d / sub).glob("*.md")) if (d / sub).is_dir()]
+    if not files:
+        return None
+    dest = d / "planning" / HISTORY_DIR / stamp
+    for p in files:
+        target = dest / p.parent.name / p.name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(p.read_text(encoding="utf-8"), encoding="utf-8")
+    return dest
+
+
+def latest_archived_plan(d: Path) -> Optional[Path]:
+    root = d / "planning" / HISTORY_DIR
+    stamps = sorted(x for x in root.iterdir() if x.is_dir()) if root.is_dir() else []
+    return stamps[-1] if stamps else None
+
+
+def plan_changes(d: Path) -> List[str]:
+    """Grapes added, dropped or reworded since the plan archived at the last replan (empty when never replanned)."""
+    old = latest_archived_plan(d)
+    if old is None or not (old / "planning" / "grapes.md").is_file() or not planning_file(d, "grapes.md").is_file():
+        return []
+
+    def heads(path: Path) -> Dict[str, str]:
+        out: Dict[str, str] = {}
+        for line in path.read_text(encoding="utf-8").splitlines():
+            m = _GRAPE_HEAD.match(line)
+            if m:
+                out[m.group(1)] = m.group(2).strip()
+        return out
+
+    before, after = heads(old / "planning" / "grapes.md"), heads(planning_file(d, "grapes.md"))
+    out = [f"{g} added: {after[g]}" for g in after if g not in before]
+    out += [f"{g} dropped: {before[g]}" for g in before if g not in after]
+    out += [f"{g} reworded: {before[g]!r} -> {after[g]!r}" for g in after if g in before and before[g] != after[g]]
+    return out
+
+
 def handover_problems(d: Path, epic: str, run: Runner = bd_runner) -> List[str]:
     """The beads tasks are the plan's grapes, one each, with the ordering as real edges."""
     grapes = _grape_titles(d)
@@ -1372,8 +1422,17 @@ def handover_problems(d: Path, epic: str, run: Runner = bd_runner) -> List[str]:
             problems.append(f"task {t.get('id')} {t.get('title')!r} is not titled `G<n>: <grape title>`")
             continue
         by_grape.setdefault(f"G{m.group(1)}", []).append(t)
+    def _words(text: str) -> str:
+        return re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
+
     for g in grapes:
         n = len(by_grape.get(g, []))
+        if n == 1:
+            title = re.sub(r"^\s*G\d+\s*[:.\-]?\s*", "", str(by_grape[g][0].get("title", "")))
+            have, want = _words(title), _words(grapes[g][0])
+            if have and want and have not in want and want not in have:
+                problems.append(f"task {by_grape[g][0].get('id')} for {g} is titled {title!r} but planning/grapes.md says "
+                                f"{grapes[g][0]!r}: a replan left a stale task (update it to the new grape)")
         if n == 0:
             problems.append(f"{g} has no beads task")
         elif n > 1:

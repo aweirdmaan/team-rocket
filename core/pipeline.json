@@ -30,5 +30,26 @@
     "approval": "approve-verdict",
     "confirm": "confirm-verdict",
     "dev-done": "dev-done-verdict"
+  },
+  "graph": {
+    "_doc": "What the board draws; the engine ignores it. depends_on: a step with no entry follows the one before it in plan+build. extra: nodes that are not engine steps yet (the PR review round, see CONSOLIDATION-PLAN). loops: a path back, drawn as a curve.",
+    "depends_on": {
+      "amigo-product": ["grapes"],
+      "amigo-dev": ["grapes"],
+      "amigo-test": ["grapes"],
+      "amigos-answer": ["amigo-product", "amigo-dev", "amigo-test"],
+      "pr-collect": ["pr"],
+      "pr-triage": ["pr-collect"],
+      "pr-apply": ["pr-triage"],
+      "pr-verify": ["pr-apply"],
+      "pr-reply": ["pr-verify"],
+      "pr-merge-ready": ["pr-reply"],
+      "dev-done": ["retro", "pr-merge-ready"]
+    },
+    "extra": ["pr-collect", "pr-triage", "pr-apply", "pr-verify", "pr-reply", "pr-merge-ready"],
+    "loops": [
+      {"from": "pr-verify", "to": "pr-apply", "label": "gate failed: one more try"},
+      {"from": "pr-reply", "to": "pr-collect", "label": "new comments: next round"}
+    ]
   }
 }

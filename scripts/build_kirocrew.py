@@ -68,7 +68,12 @@ def build() -> Dict[str, bytes]:
             "model": "auto",
             "description": body.splitlines()[0].lstrip("# ").strip(),
             "prompt": body + CONVENTIONS + "\nYour steps: " + ", ".join(steps) + ".\n",
-            "tools": ["@kirocrew-core"],
+            # Built-in tools too: the steps run `tr` and `bd` and write files. Without them the agent has no shell.
+            "tools": ["fs_read", "fs_write", "grep", "glob", "execute_bash", "thinking", "@kirocrew-core"],
+            # Pre-approved: the pipeline runs unattended, so a prompt per `tr`/`bd` call would stall every step.
+            # The human gate is `tr approve` (never run by an agent) and the board, not these tool prompts.
+            "allowedTools": ["fs_read", "fs_write", "grep", "glob", "execute_bash"],
+            "includeMcpJson": False,
         }
         files[f"agents/{name}.json"] = (json.dumps(agent, indent=2) + "\n").encode("utf-8")
     files["backend/tr.py"] = (ROOT / "core" / "tr" / "tr.py").read_bytes()

@@ -83,6 +83,18 @@
     "mcpTools": [
       "learn_add",
       "local_knowledge_search"
-    ]
+    ],
+    "chatLaunch": {
+      "keyPrefix": "team-rocket-",
+      "agents": [
+        "default",
+        "meowth",
+        "jessie",
+        "james"
+      ],
+      "memoryModes": [
+        "persistent"
+      ]
+    }
   }
 }
