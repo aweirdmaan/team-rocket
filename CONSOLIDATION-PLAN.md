@@ -208,6 +208,25 @@ gates, amigos, per-grape review and the `INTERFACES` table (see below).
 > Note B6 vs B9: B9 (older) added whole-pipeline play/pause, B6 (newer) changed it
 > to per-story. ❓Q1 below.
 
+**Rebuilt in `interfaces/kirocrew` (2026-12-08).** The B-commits are not in any repo reachable from this machine, so each was
+re-implemented from its description above. None has run in a real KiroCrew host.
+
+| # | Status |
+|---|---|
+| B1 | Done: "Chats" menu in the story view lists every chat started about the story (`board.json` `chats`). |
+| B2, B11 | Done by construction: the open questions come from `questions.md`, so the panel stays until each is answered, across a gate verdict or a re-plan. |
+| B3 | Not done: agents are told `Follow the skill team-rocket-<step>`; whether the host resolves that to the skill file is unverified. |
+| B4, B5 | Done in the v3 engine (loop ends when every grape is closed; play resumes at the step it stopped on). |
+| B6, B9 | Done: Play / Pause per story, in the row and in the story view. |
+| B7 | Done: the pipeline is above the comments. |
+| B8 | Done: the heading may carry a suffix. |
+| B10 | Done: start a chat with Meowth, Jessie or James from the story view (needs `permissions.chatLaunch`). |
+| B12 | Done: a Learning panel approves or rejects proposals. |
+| B13 | Dropped by design: v3 stories come from a Jira key or a description, not from a Jira project sync. |
+| B14 | Done. |
+| B15 | Done: looping back to implementation starts at the approval check (`resume-implementation`). |
+
+
 ### 2b. crew-rocket (`feat/learning-bridge`) vs origin/main
 
 **Committed:** none ahead of origin/main.
@@ -415,3 +434,20 @@ grape state that parks the story and surfaces it on the board)?
 paste them? I can't reconstruct those from a one-line description.
 > Answer: we can do this later just remind me
 
+
+## PR review round (designed, not built)
+
+After `pr`, review comments are resolved in rounds. `core/pipeline.json` `graph` already draws it
+(`pr-collect → pr-triage → pr-apply → pr-verify → pr-reply → pr-merge-ready → dev-done`, with loops
+`pr-verify → pr-apply` and `pr-reply → pr-collect`); the engine does not run these as steps yet.
+
+- **PR states:** IN_REVIEW → COLLECTING → TRIAGE (human) → APPLYING → VERIFYING → REPLIED → IN_REVIEW
+  (next round) … → MERGE_READY → merged by a person → DONE; ABANDONED if closed. Round cap 3, then needs_human.
+- **Comment states** (one beads subtask per comment id): NEW → COLLECTED → APPROVED(fix | reply-only | decline)
+  → IN_PROGRESS → ANSWERED → RESOLVED; DECLINED_BY_HUMAN, BLOCKED, OUTDATED, REOPENED (same subtask, next round).
+- **Rules:** nothing applied unapproved; idempotent by comment id; gates before push; agents never resolve a
+  reviewer's thread and never merge; conflicting comments go to triage flagged.
+- **State:** `review-state.json` `{pr, round, state, comments}`, recomputed from beads and `gh`; new gate
+  `tr gate review-round`.
+- **Defaults pending confirmation:** Process-comments button then polling; approval per comment; reviewer
+  resolves threads; GitHub first; round cap 3.

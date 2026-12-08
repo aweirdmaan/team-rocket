@@ -1,0 +1,21 @@
+team-rocket Story Board app
+
+Original work in this directory is released under the MIT License (see the repository LICENSE).
+
+It also contains files copied from KiroCrew (https://github.com/kirodotdev/KiroCrew),
+which is licensed under the Apache License 2.0 (LICENSE-APACHE-2.0 in this directory).
+Those files stay under Apache-2.0. Each was modified: imports rewritten to local modules, strings and
+types inlined.
+
+  ui/src/host/DagView.tsx       from website/src/pages/aidlc/DagView.tsx
+  ui/src/theme.css              from website/src/tailwind-theme.css
+
+ui/src/host/ui.tsx (Btn, Input, Badge), ui/src/host/Modal.tsx, ErrorNotice.tsx and the strings in
+ui/src/host/en.json follow the shape of the KiroCrew dashboard components and catalog they stand in for;
+they are rewritten here, not copied.
+
+The Story Board's own UI (ui/src/board/) and backend (backend/) were written by the repository owner
+for the KiroCrew fork and are copied here unchanged apart from import paths and the route registration.
+
+ui/src/host/MarkdownRenderer.tsx renders markdown with react-markdown and remark-gfm (both MIT), bundled
+into dist/index.mjs; it stands in for the host's own renderer, which an app cannot import.

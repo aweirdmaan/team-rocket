@@ -25,7 +25,7 @@ core/                       the process. Interfaces only add glue.
   tr/tr.py                  the deterministic half: gates, approval, Jira, loop status
   render.py                 fills a step's tokens for a host
 interfaces/archon/          workflows (the Archon glue)
-interfaces/kirocrew/         the KiroCrew App Kit app: a story Timeline, the pipeline engine, routes (backend/engine.py, routes.py)
+interfaces/kirocrew/         the KiroCrew App Kit app: the Story Board's Timeline screens (ui/src/board), the pipeline engine, routes (backend/engine.py, routes.py, board_api.py)
   skills/ agents/ backend/tr.py backend/pipeline.json   GENERATED from core/ (python3 scripts/build_kirocrew.py)
   ui/                        the Timeline (Vite; dist/ is committed and checked in CI)
 interfaces/claude/          the Claude Code plugin: commands (command-src/), hooks (guard.py, review_scope.py), plugin.json

@@ -762,6 +762,15 @@ class VerifyReviewTests(StoryCase):
         self.review("verify", "findings", self.finding(f"ACCEPTED: fixed in {sha} (limit now >)", "HOLDS: re-ran test_limit, 10001 rows now refused"))
         self.gate()
 
+    def test_a_fix_in_a_file_the_repo_does_not_track_may_say_so_instead_of_a_sha(self):
+        self.repo()
+        ok = "HOLDS: re-ran check-doc.py, the weight mutant fails"
+        self.review("verify", "findings", self.finding("ACCEPTED: fixed outside the repo: runs/story-1/check-doc.py (reads the weights)", ok))
+        self.gate()
+        self.review("verify", "findings", self.finding("ACCEPTED: fixed it, outside the repo", ok))  # no path named
+        with self.assertRaisesRegex(tr.GateFailure, "ACCEPTED without the fixing commit"):
+            self.gate()
+
     def test_the_author_cannot_confirm_their_own_fix(self):
         repo = self.repo()
         sha = git(repo, "rev-parse", "--short", "HEAD")
@@ -1014,9 +1023,49 @@ class HandoverGateTests(StoryCase):
         with self.assertRaisesRegex(tr.GateFailure, "G2 depends on no earlier grape in beads"):
             self.check(self.tasks("G1: writer", "G2: limit", "G3: docs"))
 
+    def test_a_task_left_over_from_an_earlier_plan_fails(self):
+        with self.assertRaisesRegex(tr.GateFailure, "stale task"):
+            self.check(self.tasks("G1: writer", "G2: unrelated console tool", "G3: docs", edges={"t2": ["t1"]}))
+
+    def test_a_task_title_that_extends_the_grape_title_passes(self):
+        self.check(self.tasks("G1: writer (csv)", "G2: limit", "G3: docs", edges={"t2": ["t1"]}))
+
     def test_a_task_that_is_not_a_grape_fails(self):
         with self.assertRaisesRegex(tr.GateFailure, "not titled `G<n>"):
             self.check(self.tasks("write the csv", "G2: limit", "G3: docs", edges={"t2": ["t1"]}))
+
+
+class ApprovalRecordLintTests(StoryCase):
+    def test_the_approval_record_is_not_linted_for_frontmatter(self):
+        self.write("approval.md", "APPROVED\ngrapes-sha256: x\nspecs-sha256: y\nby: owner\nat: 2026-01-01T00:00:00Z\n")
+        self.assertFalse([p for p in tr.lint_item(self.d) if "approval.md" in p], tr.lint_item(self.d))
+
+
+class ReplanTests(StoryCase):
+    def grapes(self, *heads):
+        body = "\n".join(f"## {h}\n- Spec: S1" for h in heads)
+        self.write("grapes.md", "---\nkind: grapes\nstory: PROJ-1\nstatus: final\n---\n\n" + body + "\n")
+
+    def test_archiving_keeps_the_plan_and_never_nests_the_history(self):
+        self.grapes("G1 writer")
+        first = tr.archive_plan(self.d, "20260101T000000Z")
+        second = tr.archive_plan(self.d, "20260102T000000Z")
+        self.assertTrue((first / "planning" / "grapes.md").is_file())
+        self.assertFalse((second / "planning" / "history").exists())
+        self.assertEqual(tr.latest_archived_plan(self.d), second)
+
+    def test_a_story_that_was_never_replanned_has_no_changes(self):
+        self.grapes("G1 writer")
+        self.assertEqual(tr.plan_changes(self.d), [])
+
+    def test_changes_name_the_grapes_added_dropped_and_reworded(self):
+        self.grapes("G1 writer", "G2 console section", "G3 docs")
+        tr.archive_plan(self.d, "20260101T000000Z")
+        self.grapes("G1 writer", "G2 deepeval section", "G4 audit")
+        changes = tr.plan_changes(self.d)
+        self.assertIn("G4 added: audit", changes)
+        self.assertIn("G3 dropped: docs", changes)
+        self.assertTrue(any(c.startswith("G2 reworded") for c in changes), changes)
 
 
 class CitesGateTests(unittest.TestCase):

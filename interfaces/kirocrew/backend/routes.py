@@ -9,11 +9,14 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import json
+import os
 import re
 import secrets
+import subprocess
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Optional
 
 from aiohttp import web
@@ -30,6 +33,7 @@ def _sibling(name: str):
 
 tr = _sibling("tr")
 engine = _sibling("engine")
+board_api = _sibling("board_api")
 PIPELINE = json.loads((_HERE / "pipeline.json").read_text(encoding="utf-8"))
 JIRA_KEY = re.compile(r"\b[A-Z][A-Z0-9]+-\d+\b")
 # One KiroCrew install is one team-rocket project: <data>/projects/default/{repos,work-items}. A story
@@ -53,6 +57,44 @@ class Route:
 def _paths(ctx):
     data = Path(ctx.data_dir)
     return data / "projects", data / "runs", data / "beads"
+
+
+def turn_context(d: Path, root: Path, beads: Path, work: Optional[Path] = None) -> str:
+    """What an agent turn needs spelled out: its session starts in an empty scratch dir with a bare shell."""
+    trpy = Path(tr.__file__).resolve()
+    cmd = f"python3 {trpy} --root {root} --project {PROJECT}"
+    old = tr.latest_archived_plan(d)
+    replan = (
+        f"- This is a REPLAN. The earlier plan is archived in {old} (planning/ and specs/ as they were). Amend the current files "
+        "instead of rewriting them from scratch: keep what the human's new answers and notes (questions.md, the epic's comments) "
+        "do not affect, change what they do, and keep grape ids stable (G<n> keeps meaning the same work).\n"
+    ) if old else ""
+    return (
+        "Environment for this turn (use these exact values):\n"
+        + replan +
+        f"- The work item directory is {d} (story.md, input.md, wiki/, planning/ are in it). It already exists: the board created it, so skip `tr init`.\n"
+        f"- `tr` in the skill means this command, never the bare `tr` (that is the Unix character tool): {cmd} <subcommand>\n"
+        f"- Before any `bd` command run: export BEADS_DIR={beads}\n"
+        f"- Run notes and verdict files go in the runs directory {root.parent / 'runs'}/{d.name}/\n"
+        f"- Scope: this story's workspace is {work or 'its repository clone'}. Read, search (glob, grep, ls) and edit only there, "
+        f"in the work item directory, in the runs directory and in {beads}. Do not look anywhere else on this machine."
+    )
+
+
+def ensure_beads(beads: Path) -> None:
+    """Create the app's beads database on first use. `bd create` refuses an uninitialised dir."""
+    if (beads / "metadata.json").exists():
+        return
+    beads.mkdir(parents=True, exist_ok=True)
+    beads.chmod(0o700)
+    env = {**os.environ, "BEADS_DIR": str(beads)}
+    done = subprocess.run(
+        ["bd", "init", "--non-interactive", "--quiet", "--prefix", "tr", "--role", "maintainer",
+         "--skip-agents", "--skip-hooks"],
+        cwd=str(beads.parent), env=env, capture_output=True, text=True, timeout=120,
+    )
+    if done.returncode != 0 and not (beads / "metadata.json").exists():
+        raise RuntimeError(f"bd init failed: {(done.stderr or done.stdout).strip()[:300]}")
 
 
 def _item(ctx, story: str) -> Optional[Path]:
@@ -176,11 +218,13 @@ async def create_story(request: web.Request, ctx: Any) -> web.Response:
     if denied is not None:
         return denied
     body = await _body(request)
-    text, repo = body.get("text"), body.get("repo")
+    text, repo, workspace = body.get("text"), body.get("repo"), body.get("workspace")
     if not isinstance(text, str) or not text.strip():
         return _err("bad_request", "text is required")
     if repo is not None and not isinstance(repo, str):
         return _err("bad_request", "repo must be a path or clone URL")
+    if workspace is not None and (not isinstance(workspace, str) or not re.fullmatch(r"[\w .-]{1,64}", workspace)):
+        return _err("bad_request", "workspace must be a name")
     m = JIRA_KEY.search(text)
     story = m.group(0) if m else "story-" + secrets.token_hex(3)
     if _item(ctx, story) is not None:
@@ -189,8 +233,10 @@ async def create_story(request: web.Request, ctx: Any) -> web.Response:
     title = " ".join(text.strip().splitlines()[0].replace(story, "", 1).split())[:80]
     d = tr.init_story(root, story, title, PROJECT, [story])
     (d / "input.md").write_text(text.strip() + "\n", encoding="utf-8")
+    if workspace and workspace.strip():
+        (d / engine.WORKSPACE_FILE).write_text(workspace.strip() + "\n", encoding="utf-8")
     if repo and repo.strip():
-        (d / engine.REPO_SOURCE).write_text(repo.strip() + "\n", encoding="utf-8")
+        (d / engine.REPO_SOURCE).write_text(os.path.expanduser(repo.strip()) + "\n", encoding="utf-8")  # git does not expand ~
     return _json({"ok": True, "story": story})
 
 
@@ -198,10 +244,13 @@ async def pipeline_control(request: web.Request, ctx: Any) -> web.Response:
     denied = await _owner_only(request, ctx, "pipeline")
     if denied is not None:
         return denied
-    story = request.match_info["story"]
+    return await control(ctx, request.match_info["story"], (await _body(request)).get("action"))
+
+
+async def control(ctx: Any, story: str, action: Any) -> web.Response:
+    """Play or pause a story's pipeline (the caller has already passed the owner gate)."""
     root, runs, beads = _paths(ctx)
     d = _item(ctx, story)
-    action = (await _body(request)).get("action")
     if d is None or action not in ("play", "pause"):
         return _err("bad_request", "a known story and action play|pause are required")
     if action == "pause":
@@ -224,8 +273,9 @@ async def pipeline_control(request: web.Request, ctx: Any) -> web.Response:
             return done.reply
         return await turns.run(f"team-rocket-{story}-{step}", text, agent=agent)
 
-    beads.mkdir(parents=True, exist_ok=True)
-    pipe = engine.Pipeline(d, runs / story, run_turn, tr, PIPELINE, bd=tr.make_bd_runner(str(beads)), work_dir=work)
+    ensure_beads(beads)
+    pipe = engine.Pipeline(d, runs / story, run_turn, tr, PIPELINE, bd=tr.make_bd_runner(str(beads)), work_dir=work,
+                           context=turn_context(d, root, beads, work))
     _pipelines[story] = pipe
     _tasks[story] = asyncio.ensure_future(pipe.play())
     return _json({"ok": True})
@@ -255,8 +305,9 @@ async def review_round(request: web.Request, ctx: Any) -> web.Response:
             return (await pool_factory().run(text, agent=agent, label=step[:32], work_dir=work)).reply
         return await turns.run(f"team-rocket-{story}-{step}", text, agent=agent)
 
-    beads.mkdir(parents=True, exist_ok=True)
-    pipe = engine.Pipeline(d, runs / story, run_turn, tr, PIPELINE, bd=tr.make_bd_runner(str(beads)), work_dir=work)
+    ensure_beads(beads)
+    pipe = engine.Pipeline(d, runs / story, run_turn, tr, PIPELINE, bd=tr.make_bd_runner(str(beads)), work_dir=work,
+                           context=turn_context(d, root, beads, work))
     _tasks[story + "#review"] = asyncio.ensure_future(pipe.review_round(pr.strip()))
     return _json({"ok": True})
 
@@ -323,7 +374,13 @@ async def _body(request: web.Request) -> dict:
 
 
 def register_routes(ctx: Any) -> List[Route]:
+    host = SimpleNamespace(
+        tr=tr, pipeline=PIPELINE, project=PROJECT, summarize=summarize, item=_item, paths=_paths, owner_only=_owner_only,
+        json=_json, err=_err, body=_body, control=control, create_story=create_story,
+        running=lambda story: story in _tasks and not _tasks[story].done(),
+    )
     return [
+        *board_api.routes(host, Route),
         Route("GET", "/stories", list_stories),
         Route("POST", "/stories", create_story),
         Route("GET", "/stories/{story}", get_story),
