@@ -5,10 +5,16 @@ All notable changes to team-rocket are documented here. Format loosely follows
 
 ## [3.0.0]
 
-One core, independent interfaces. This release covers the core and the Archon
-interface; the KiroCrew app is added below, the Claude Code plugin follows.
+One core, independent interfaces: the core, the Archon interface, the KiroCrew
+app and the Claude Code plugin.
 
 ### Added
+- Claude Code plugin (`interfaces/claude/`): `/team-rocket:plan`, `implement`, `dev-done`, `prove`, `review` and
+  `proposals` commands, with the steps as skills generated from `core/` (`scripts/build_claude.py`, drift-checked) and
+  the roles as subagents pinned to different models (jessie, the reviewer, on opus; meowth and james on sonnet,
+  enforced by `tests/test_claude_independence.py`). The lead runs every gate and a review per grape
+  (`hooks/review_scope.py` refuses a reviewer that edited outside `planning/`); a PreToolUse hook (`hooks/guard.py`)
+  refuses `tr approve`. `core/render.py` ships a `claude` host table; `evals/checks.py` `INTERFACES` has a claude row.
 - KiroCrew app (`interfaces/kirocrew/`): a story Timeline on the App Kit, generated skills and agents from
   `core/`, and a pipeline engine (`core/pipeline.json`) that runs the plan, the three amigos, the build loop with a
   per-grape review by a separate agent, the ship gate, PR cites gate and dev-done, deciding every advance from `tr`.
