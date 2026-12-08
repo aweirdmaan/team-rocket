@@ -183,6 +183,18 @@ class PipelineTests(RouteCase):
         self.assertEqual({a for _, a in self.turns.calls}, {"meowth", "jessie"})
         self.assertTrue((self.data / "projects" / "default" / "repos" / "PROJ-1" / ".git").exists())
 
+    async def test_review_round_needs_a_pr_and_the_owner_and_records_its_state(self):
+        await self.post("/stories", {"text": "PROJ-9 x"})
+        self.assertEqual((await self.post("/stories/PROJ-9/reviews", {}))[0], 400)
+        status, _ = await self.post("/stories/PROJ-9/reviews", {"pr": "https://example/pr/1"})
+        self.assertEqual(status, 200)
+        await routes._tasks["PROJ-9#review"]
+        got = await (await self.client.get("/stories/PROJ-9")).json()
+        self.assertEqual({a for _, a in self.turns.calls}, {"meowth", "james"})
+        self.assertEqual(got["reviewRound"]["state"], "needs_human")  # no epic recorded, so the gate refuses
+        await self.start(Ctx(self.data, owner=False, turns=self.turns))
+        self.assertEqual((await self.post("/stories/PROJ-9/reviews", {"pr": "u"}))[0], 403)
+
     async def test_a_running_state_with_no_live_task_is_reported_as_interrupted(self):
         await self.post("/stories", {"text": "PROJ-5 x"})
         (self.stories / "PROJ-5" / "pipeline-state.json").write_text(

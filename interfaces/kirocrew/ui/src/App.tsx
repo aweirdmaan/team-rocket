@@ -6,7 +6,11 @@ import { STEPS, canApprove, control, needsHuman, stepStatuses, type StorySummary
 const BASE = '/api/apps/team-rocket'
 
 interface Question { id: string; text: string; answer: string }
-interface Detail extends StorySummary { files: Record<string, string>; questionList: Question[] }
+interface Detail extends StorySummary {
+  files: Record<string, string>
+  questionList: Question[]
+  reviewRound: { state: string; reason: string } | null
+}
 interface Proposal { id: string; title: string; description?: string }
 type Api = ReturnType<typeof useAppApi>
 type Act = (f: () => Promise<unknown>) => Promise<void>
@@ -140,6 +144,7 @@ function StoryDetail(props: { id: string; api: Api; act: Act; onError: (e: strin
   const { api } = props
   const [d, setD] = useState<Detail | null>(null)
   const [answers, setAnswers] = useState<Record<string, string>>({})
+  const [pr, setPr] = useState('')
   useEffect(() => {
     api.get<Detail>(`${BASE}/stories/${props.id}`).then(setD).catch((e) => props.onError(String(e)))
   }, [props.id, props.version])
@@ -166,6 +171,24 @@ function StoryDetail(props: { id: string; api: Api; act: Act; onError: (e: strin
         <button className="underline" onClick={() => props.act(() => api.post(`${BASE}/stories/${d.id}/approve`))}>
           Approve the plan
         </button>
+      )}
+      {d.pipeline.state === 'done' && (
+        <div className="mt-2">
+          <input className="w-2/3 rounded border p-1" placeholder="PR URL with review comments" value={pr} onChange={(e) => setPr(e.target.value)} />{' '}
+          <button
+            className="underline"
+            disabled={!pr.trim()}
+            onClick={() => props.act(() => api.post(`${BASE}/stories/${d.id}/reviews`, { pr: pr.trim() }))}
+          >
+            Process review comments
+          </button>
+          {d.reviewRound && (
+            <p className="mt-1">
+              Review round: {d.reviewRound.state.replace('_', ' ')}
+              {d.reviewRound.reason ? ` (${d.reviewRound.reason})` : ''}
+            </p>
+          )}
+        </div>
       )}
       {d.files['planning/grapes.md'] && <pre className="mt-2 whitespace-pre-wrap">{d.files['planning/grapes.md']}</pre>}
     </div>

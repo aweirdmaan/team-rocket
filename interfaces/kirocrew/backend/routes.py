@@ -133,7 +133,12 @@ async def get_story(request: web.Request, ctx: Any) -> web.Response:
     files = {n: (d / n).read_text(encoding="utf-8") for n in names if (d / n).is_file()}
     qf = tr.planning_file(d, "questions.md")
     questions = tr.parse_questions(qf.read_text(encoding="utf-8")) if qf.is_file() else []
-    return _json({**summarize(ctx, story), "files": files, "questionList": questions})
+    rs = d / "review-state.json"
+    try:
+        review = json.loads(rs.read_text(encoding="utf-8")) if rs.is_file() else None
+    except ValueError:
+        review = None
+    return _json({**summarize(ctx, story), "files": files, "questionList": questions, "reviewRound": review})
 
 
 async def answer(request: web.Request, ctx: Any) -> web.Response:
@@ -226,6 +231,36 @@ async def pipeline_control(request: web.Request, ctx: Any) -> web.Response:
     return _json({"ok": True})
 
 
+async def review_round(request: web.Request, ctx: Any) -> web.Response:
+    """Process a PR's human review comments for a story (review-collect, then review-apply)."""
+    denied = await _owner_only(request, ctx, "review_round")
+    if denied is not None:
+        return denied
+    story = request.match_info["story"]
+    root, runs, beads = _paths(ctx)
+    d = _item(ctx, story)
+    pr = (await _body(request)).get("pr")
+    if d is None or not isinstance(pr, str) or not pr.strip():
+        return _err("bad_request", "a known story and a pr (URL) are required")
+    turns = getattr(ctx, "turns", None)
+    if turns is None:
+        return _err("no_turns", "this host cannot run agent turns (permissions.agentTurns)", 501)
+    if any(k in _tasks and not _tasks[k].done() for k in (story, story + "#review")):
+        return _json({"ok": True, "already": True})
+    work = tr.path_of(d, "repos") / story
+
+    async def run_turn(step: str, text: str, agent: str) -> str:
+        pool_factory = getattr(turns, "pool", None)
+        if pool_factory is not None and work.is_dir():
+            return (await pool_factory().run(text, agent=agent, label=step[:32], work_dir=work)).reply
+        return await turns.run(f"team-rocket-{story}-{step}", text, agent=agent)
+
+    beads.mkdir(parents=True, exist_ok=True)
+    pipe = engine.Pipeline(d, runs / story, run_turn, tr, PIPELINE, bd=tr.make_bd_runner(str(beads)), work_dir=work)
+    _tasks[story + "#review"] = asyncio.ensure_future(pipe.review_round(pr.strip()))
+    return _json({"ok": True})
+
+
 async def list_proposals(request: web.Request, ctx: Any) -> web.Response:
     _, _, beads = _paths(ctx)
     try:
@@ -295,6 +330,7 @@ def register_routes(ctx: Any) -> List[Route]:
         Route("POST", "/stories/{story}/answers", answer),
         Route("POST", "/stories/{story}/approve", approve),
         Route("POST", "/stories/{story}/pipeline", pipeline_control),
+        Route("POST", "/stories/{story}/reviews", review_round),
         Route("GET", "/proposals", list_proposals),
         Route("POST", "/proposals/{proposal}/{verdict}", decide_proposal),
     ]
