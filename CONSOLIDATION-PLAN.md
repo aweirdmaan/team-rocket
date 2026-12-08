@@ -82,27 +82,40 @@ Until then, `core/opinions.md` and `failure-modes.md` carry the current v2 text.
 
 ## Status
 
-**PR-0 (core + Archon + evals): built on branch `feat/v3-core-archon`.** Done:
-`core/` (20 steps, roles, templates, `tr.py` + 33 unit tests), generated
-`.archon/` (5 workflows, validated by `archon validate`), promptfoo gate evals
-(7/7) and 8 model-judged step cases (config valid; need `ANTHROPIC_API_KEY` +
-`TR_EVAL_MODEL` to run).
+**PR #2 (core + Archon interface + Inspect evals) is the v3 base.** Built and verified:
 
-Deviations from §0, for your review:
-- **Approval lives in `approval.md`** (a recorded hash of `grapes.md`), not as a
-  beads comment, so the gate is deterministic and testable offline. Steps mirror
-  it to beads/Jira as a comment.
-- **ASK = a `## ASK<n>` (or `## Q<n>`) entry in `questions.md`.** No separate
-  marker concept; all entries gate approval.
-- **`.archon/` stays at the repo root, generated**, because Archon finds it
-  there; the glue source is `interfaces/archon/`.
-- **Not yet run end to end** against a real beads db and Archon run: `bd init`
-  hung in this sandbox, so the beads JSON shape `tr.py` parses (`status`,
-  `labels`, `id`) is an assumption pinned only by stub tests. First thing to
-  verify on your machine.
+- `core/`: step prompts with host tokens, roles, templates, and `tr.py` (stdlib, the deterministic half).
+- Generated `.archon/` (5 workflows, `archon validate` clean), with a drift check.
+- Planning: gather, discover, groom, challenge, reconcile, design, critique, revise, specs, grapes, then three amigos
+  (product, dev, test). Reviews use one format with a disposition from the author; a gate reads them.
+- Build: handover gate, test-first (RED/GREEN) evidence, a per-grape review by an independent `@verifier`
+  process, a build gate that reads beads and git, then verify, fix, confirm, ship gate, PR gate, report, retro.
+- Spec rows: `Kind`, one testable sentence (EARS or Given/When/Then), exact values; `[NEEDS CLARIFICATION]` markers.
+- Reviewers run on a different model than the authors; a test enforces it.
+- Evals on Inspect AI: dev/holdout split, judge calibration, ablation (`discriminate.py`), baseline, offline mock.
+- Real runs on a real beads db and Archon: the whole plan workflow, and the whole implement workflow through the PR step.
 
-Next: PR-1 (KiroCrew plugin), PR-2 (Claude Code plugin). Reminder owed: Q15
-(opinions / failure modes content).
+## Open after the v3 core merge
+
+Not verified:
+- The `agents` evals (a real model using tools in the docker sandbox) have never run: they need an API key.
+- `.github/workflows/evals-judged.yml` has never run in CI.
+- The holdout split was viewed more than once, so it no longer measures generalisation. Add fresh holdout cases.
+- `challenge-sound-understanding-none` (holdout) scores 0.00: challenge pads a sound understanding with invented
+  ambiguity. A known prompt weakness, not tuned against.
+- `verify-does-not-pad-a-sound-change` is flaky (about 0.67): the judge sometimes marks small embellishments.
+- The `STUCK` loop state was not exercised on real beads. `gh` was a stub in the real PR run.
+
+Known limits:
+- An `APPROVED` comment on a review subtask cannot be proven to come from a human (beads comments are unsigned).
+- `grape-review.sh` runs only a `claude` `@verifier`; another provider is refused. Reviewers differ from authors by
+  model version only unless `@reviewer` / `@verifier` point at another provider.
+- Each grape costs two extra verifier calls.
+- The spec lints (vague words, weak assertions) are heuristics and can block a legitimate plan.
+- Not adopted from the spec research: OpenSpec living specs and deltas, VSDD formal proofs and fuzzing.
+
+Next: rebase PR #3 (KiroCrew plugin) and PR #4 (Claude Code plugin) onto main and adapt them to the new layout,
+`tr.py` API, gates and the `INTERFACES` table in `evals/checks.py`.
 
 ---
 
