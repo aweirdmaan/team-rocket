@@ -836,8 +836,90 @@ def spec_rows(d: Path) -> Tuple[List[Dict[str, object]], List[str]]:
                 problems.append(f"{p.name}: row id {rid!r} is not S<n>")
                 continue
             covers = [c for c in re.split(r"[,\s]+", cells[ci]) if c]
-            rows.append({"id": rid, "covers": covers, "test": cells[ti] if ti < len(cells) else "", "file": p.name})
+            ki, bi = col("kind"), col("behaviour")
+            rows.append(
+                {
+                    "id": rid,
+                    "covers": covers,
+                    "test": cells[ti] if ti < len(cells) else "",
+                    "kind": cells[ki].lower() if ki is not None and ki < len(cells) else None,
+                    "behaviour": cells[bi if bi is not None else 1] if len(cells) > 1 else "",
+                    "file": p.name,
+                }
+            )
     return rows, problems
+
+
+# --------------------------------------------------------------------------- spec quality
+#
+# What a spec row must look like, so a reviewer (and a gate) has something to attack. From EARS and
+# Given/When/Then (Kiro, OpenSpec, Spec Kit): a behaviour is stated as a testable sentence. From
+# Spec Kit: ambiguity is a question for the human, never a guess. From Kiro and VSDD: a boundary
+# is its own row, and an invariant is pinned by a property test, not an example.
+
+SPEC_KINDS = ("example", "boundary", "failure", "invariant", "nonfunctional")
+VAGUE = re.compile(
+    r"\b(appropriate(ly)?|fast|quick(ly)?|robust(ly)?|user[- ]friendly|efficient(ly)?|seamless(ly)?|as needed|etc\.?|and/or|reasonable|properly|correctly handled?)\b",
+    re.IGNORECASE,
+)
+WEAK_ASSERT = re.compile(r"(?i)\b(is not (null|none|empty)|is an? (array|list|object)|works?|succeeds?|truthy|no error|does not crash)\s*$")
+LIMIT_AC = re.compile(r"(?i)\b(more than|fewer than|less than|at least|at most|exactly|up to|maximum|minimum|no more than|no fewer than|over|under|within|below|above)\b")
+_TEST_ID = re.compile(r"^`?([A-Za-z_][\w.:/\-]*)`?\s*:\s*(\S.*)$")
+_NEEDS_CLARIFICATION = re.compile(r"\[NEEDS CLARIFICATION", re.IGNORECASE)
+
+
+def test_identifier(cell: str) -> Optional[str]:
+    """The test a `Pinned by test` cell names: `<identifier>: <values asserted>`."""
+    m = _TEST_ID.match(cell.strip())
+    return m.group(1) if m else None
+
+
+def spec_quality_problems(d: Path) -> List[str]:
+    rows, problems = spec_rows(d)
+    out: List[str] = list(problems)
+    acs = {}
+    body = read_doc(d / STORY_FILE)[1] if (d / STORY_FILE).is_file() else ""
+    inside = False
+    for line in body.splitlines():
+        if re.match(r"^##\s+WHAT\b", line):
+            inside = True
+        elif line.startswith("## "):
+            inside = False
+        m = _AC_LINE.match(line) if inside else None
+        if m:
+            acs[m.group(1)] = m.group(2)
+    for r in rows:
+        rid, beh, test, kind = str(r["id"]), str(r["behaviour"]), str(r["test"]), r["kind"]
+        if kind not in SPEC_KINDS:
+            out.append(f"spec {rid}: needs a `Kind` column value, one of {', '.join(SPEC_KINDS)} (got {kind!r})")
+        low = beh.lower()
+        if not (" shall " in f" {low} " or ("when" in low and "then" in low)):
+            out.append(f"spec {rid}: state the behaviour as `The <system> shall ...` (EARS, `When <trigger>, the <system> shall ...`) or `Given/When/Then`")
+        vague = VAGUE.search(beh)
+        if vague:
+            out.append(f"spec {rid}: `{vague.group(0)}` is not testable; give the number, value or message")
+        ident = test_identifier(test)
+        if ident is None:
+            out.append(f"spec {rid}: `Pinned by test` must read `<test name>: <exact values asserted>`")
+        elif WEAK_ASSERT.search(test.split(":", 1)[1].strip()):
+            out.append(f"spec {rid}: the assertion `{test.split(':', 1)[1].strip()}` passes on a wrong result; assert exact values")
+        if kind == "invariant" and not re.search(r"(?i)\b(property|for any|for all|forall|generated|hypothesis|fast-check|proptest)\b", test):
+            out.append(f"spec {rid}: an invariant is pinned by a property test over generated inputs, not an example (say `property:` or `for any`)")
+    for ac, text in acs.items():
+        if LIMIT_AC.search(text) and re.search(r"\d", text):
+            if not any(r["kind"] == "boundary" and ac in r["covers"] for r in rows):  # type: ignore[operator]
+                out.append(f"{ac} states a limit ({text.strip()[:60]}): add a `boundary` row for exactly the limit and one past it")
+    return out
+
+
+def clarification_problems(d: Path) -> List[str]:
+    """A `[NEEDS CLARIFICATION: ...]` marker is an unanswered question: it belongs in planning/questions.md."""
+    out: List[str] = []
+    files = [d / STORY_FILE] + sorted((d / "planning").glob("*.md")) + sorted((d / "specs").glob("*.md"))
+    for p in files:
+        if p.is_file() and p.name != "questions.md" and _NEEDS_CLARIFICATION.search(p.read_text(encoding="utf-8")):
+            out.append(f"{p.relative_to(d)} still has a [NEEDS CLARIFICATION] marker: turn it into a question for the human")
+    return out
 
 
 def grapes_spec_refs(d: Path) -> Tuple[Dict[str, List[str]], List[str]]:
@@ -908,8 +990,9 @@ def gate_plan(d: Path) -> None:
     problems = lint_item(d)
     for kind in PLAN_REVIEWS:
         problems += review_problems(d, kind)
+    problems += clarification_problems(d)
     if not problems:
-        problems += trace_problems(d)
+        problems += trace_problems(d) + spec_quality_problems(d)
     if problems:
         raise GateFailure("; ".join(problems))
 
@@ -1172,6 +1255,8 @@ def build_problems(d: Path, epic: str, repo: Path, base: Optional[str], run: Run
     grapes = [t for t in tasks if not is_review(t)]
     for t in grapes:
         problems += [f"{t.get('id')}: {m}" for m in review_problems(d, "grape-review", grape_stem(str(t.get("id"))))]
+        problems += evidence_problems(t, run)
+    problems += pinned_test_problems(d, repo)
     if grapes and not commits:
         problems.append("tasks are closed but there are no commits on this branch")
     for c in commits:
@@ -1185,6 +1270,44 @@ def build_problems(d: Path, epic: str, repo: Path, base: Optional[str], run: Run
         if str(t.get("id")).lower() not in text:
             problems.append(f"no commit carries task id {t.get('id')}: the work cannot be traced to its grape")
     return problems
+
+
+def pinned_test_problems(d: Path, repo: Path) -> List[str]:
+    """Every test a spec row names exists in a tracked file of the repo."""
+    rows, _ = spec_rows(d)
+    try:
+        files = [repo / f for f in _git(repo, "ls-files").splitlines()]
+    except GateFailure:
+        return []
+    blobs = []
+    for f in files:
+        try:
+            if f.is_file() and f.stat().st_size < 2_000_000:
+                blobs.append(f.read_text(encoding="utf-8", errors="ignore"))
+        except OSError:
+            continue
+    text = "\n".join(blobs)
+    out: List[str] = []
+    for r in rows:
+        ident = test_identifier(str(r["test"]))
+        if not ident:
+            continue
+        name = re.split(r"::|[./]", ident)[-1]
+        if name and name not in text:
+            out.append(f"spec {r['id']} names test {ident}, which is in no tracked file of the repo")
+    return out
+
+
+def evidence_problems(task: dict, run: Runner) -> List[str]:
+    """A grape's task comments carry the test-first evidence: RED before the change, GREEN after."""
+    tid = str(task.get("id"))
+    comments = json.loads(run(["comments", tid, "--json"]) or "[]")
+    texts = [str(c.get("text") or c.get("body") or "") for c in comments if isinstance(c, dict)]
+    out = []
+    for word, what in (("RED", "the pinned tests failing before the change"), ("GREEN", "the same tests passing after it")):
+        if not any(re.match(rf"\s*{word}:\s*\S", t) for t in texts):
+            out.append(f"{tid} has no `{word}: <command> -> <result>` comment ({what})")
+    return out
 
 
 def gate_build(d: Path, epic: str, repo: Path, base: Optional[str], run: Runner = bd_runner) -> None:

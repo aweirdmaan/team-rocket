@@ -37,8 +37,9 @@ BASE = {
     **{f"planning/{k}.md": doc(k, "## Attacks tried\n\n" + ATTACKS, "verdict: none\n") for k in ("amigo-product", "amigo-dev", "amigo-test")},
     "specs/spec.md": doc(
         "spec",
-        "| # | Behaviour | Covers | Pinned by test |\n|---|---|---|---|\n"
-        "| S1 | csv out | AC1 | test_csv |\n| S2 | refuse 10001 rows | AC2 | test_refuse |\n",
+        "| # | Kind | Behaviour | Covers | Pinned by test |\n|---|---|---|---|---|\n"
+        "| S1 | example | The export shall be CSV | AC1 | test_csv: header id,total then one row per invoice |\n"
+        "| S2 | boundary | When 10001 rows are exported, the export shall be refused | AC2 | test_refuse: 10001 rows raises ValueError |\n",
     ),
 }
 

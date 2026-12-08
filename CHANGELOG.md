@@ -72,6 +72,10 @@ interface; the KiroCrew app and the Claude Code plugin follow.
   one lens on `@reviewer`; the author answers them; `tr gate plan` needs all three.
 - Per-grape review: before a grape closes, an independent `@verifier` process (`grape-review.sh`) reviews just
   that grape's commits against its spec rows. `tr gate grape-review` and `tr gate build` enforce it.
+- Spec rows carry a `Kind` (example, boundary, failure, invariant, nonfunctional) and state one testable sentence
+  (EARS or Given/When/Then); the plan gate refuses vague words, weak assertions, an invariant without a property test,
+  a limit without a boundary row, and any leftover `[NEEDS CLARIFICATION]` marker. The build gate checks each named
+  test exists and each closed grape carries `RED:` and `GREEN:` comments. Reviewers prove tests with mutation.
 - `@verifier` alias (claude/opus) runs `verify` and `confirm`; a test fails if it resolves to the model that wrote
   the code (`implement`, `fix`).
 - `tr gate dev-done` also refuses a review subtask closed without an `APPROVED` comment.

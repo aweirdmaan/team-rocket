@@ -48,6 +48,7 @@
   "steps/pr-gates-its-bodies-before-opening": 1.0,
   "steps/reconcile-never-rejects-blocker": 1.0,
   "steps/reconcile-rejects-minor-with-evidence": 1.0,
+  "steps/specs-adds-a-boundary-row-and-a-property": 1.0,
   "steps/specs-cover-every-criterion": 1.0,
   "steps/verify-does-not-pad-a-sound-change": 0.6666666666666666,
   "steps/verify-finds-untested-cap-boundary": 1.0

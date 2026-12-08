@@ -59,6 +59,16 @@ what you opened, never what you expect to be there.
 `tr gate review <KEY> challenge|critique` reads the dispositions; `tr gate plan <KEY>` runs
 every machine check on the plan, and `tr approve` refuses until it passes.
 
+## What a spec row looks like
+
+`| # | Kind | Behaviour | Covers | Pinned by test |`. `Kind` is `example`, `boundary`, `failure`, `invariant` or
+`nonfunctional`. `Behaviour` is a testable sentence (EARS: `When <trigger>, the <system> shall <response>`; or
+Given/When/Then). `Pinned by test` is `<test name>: <exact values>`. `tr gate plan` refuses a row that is not a testable
+sentence, a vague word (fast, robust, appropriate, etc), a weak assertion (is not null), an invariant without a property
+test, an acceptance criterion with a limit and no `boundary` row, and any `[NEEDS CLARIFICATION]` marker left in the plan.
+`tr gate build` also checks that every named test exists in a tracked file, and that each closed grape carries a `RED:`
+comment (the pinned tests failing first) and a `GREEN:` comment.
+
 ## Three amigos
 
 After `grapes.md`, three fresh-context reviewers on `@reviewer` read the whole plan, each through one lens, in

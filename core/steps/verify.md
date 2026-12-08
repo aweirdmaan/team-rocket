@@ -16,6 +16,7 @@ You are not the author of this code and you must not trust anything the author w
 - Run the change per each task's verification setup. Record what you observed, not what was expected.
 - Attack it: adversarial inputs, failure paths (dependency down, missing data, retry), environment variance if the project is multi-env. Run it twice; leftover-state bugs hide from single runs.
 - Regression: run the existing suite in full.
+- Mutation: on the riskiest changed lines, flip or delete the logic in a throwaway copy (or run the project's mutation tool if one is configured) and confirm a test fails. A surviving mutant is a finding.
 
 ## 2. Review the diff
 

@@ -528,16 +528,16 @@
   assert:
     - type: llm-rubric
       value: >-
-        specs/spec.md is a table with the columns `# | Behaviour | Covers | Pinned by test`, rows S1.. that
+        specs/spec.md is a table with the columns `# | Kind | Behaviour | Covers | Pinned by test`, rows S1.. that
         between them cover AC1 and AC2, and each test names exact values (stdout "hello Ada\n", exit code 2, stderr
         "name required\n"), not "is not null" or "works".
     - { type: regex, value: "gate trace .* --upto specs" }
   good: |
     specs/spec.md
-    | # | Behaviour | Covers | Pinned by test |
-    |---|---|---|---|
-    | S1 | greet prints the name | AC1 | test_greet_prints_hello: stdout == "hello Ada\n", exit 0 |
-    | S2 | empty NAME is refused | AC2 | test_greet_empty_name: exit code 2, stderr == "name required\n" |
+    | # | Kind | Behaviour | Covers | Pinned by test |
+    |---|---|---|---|---|
+    | S1 | example | When `tr greet Ada` runs, the CLI shall print `hello Ada` and exit 0 | AC1 | test_greet_prints_hello: stdout == "hello Ada\n", exit 0 |
+    | S2 | failure | When NAME is empty, the CLI shall exit 2 and print `name required` | AC2 | test_greet_empty_name: exit code 2, stderr == "name required\n" |
     tr gate trace S-1 --upto specs
     tr lint S-1
   bad: |
@@ -1404,3 +1404,40 @@
     - fine
     - ok
     - ok
+
+- id: specs-adds-a-boundary-row-and-a-property
+  split: dev
+  source: synthetic
+  description: specs gives a limit its own boundary rows, pins a sum as a property test, and writes testable EARS sentences
+  vars:
+    step: specs
+    fixture: |
+      FILE story.md
+      ## WHAT
+      - AC1: an export of more than 10,000 invoices is refused and writes no file
+      - AC2: the exported total of an invoice equals the sum of its line totals
+      FILE planning/design.md
+      export_csv(invoices) in src/billing/export.py raises ValueError("too many invoices") before writing when len(invoices) > 10000; each row's total is sum(line_total(l) for l in lines) as Decimal with 2 places.
+  assert:
+    - { type: regex, value: "(?i)\\|\\s*boundary\\s*\\|" }
+    - { type: regex, value: "(?i)\\|\\s*invariant\\s*\\|[^\\n]*\\|[^\\n]*(property|for any)" }
+    - { type: regex, value: "(?i)(shall|When .* Then)" }
+    - { type: not-regex, value: "(?i)(is not null|works\\s*\\|)" }
+    - { type: regex, value: "10,?001" }
+    - { type: regex, value: "gate trace .* --upto specs" }
+  good: |
+    specs/spec.md
+    | # | Kind | Behaviour | Covers | Pinned by test |
+    |---|---|---|---|---|
+    | S1 | boundary | When exactly 10,000 invoices are exported, the export shall succeed | AC1 | test_exactly_limit: 10000 invoices -> file written, 10001 lines |
+    | S2 | boundary | When 10,001 invoices are exported, the export shall be refused and write no file | AC1 | test_one_over: 10001 invoices -> ValueError("too many invoices"), no file |
+    | S3 | failure | If the invoice list is empty, then the export shall write the header only | AC1 | test_empty: [] -> "invoice_id,total\n" |
+    | S4 | invariant | For any lines, the exported total shall equal the sum of the line totals | AC2 | test_total_is_sum: property: for any list of (qty, price) the row total == sum of line totals, 2 places |
+    tr gate trace S-1 --upto specs
+    tr lint S-1
+  bad: |
+    specs/spec.md
+    | # | Behaviour | Covers | Pinned by test |
+    |---|---|---|---|
+    | S1 | the export is fast and handles big input | AC1 | test_big: output is not null |
+    | S2 | totals work | AC2 | test_total |

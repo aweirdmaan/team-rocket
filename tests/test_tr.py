@@ -16,7 +16,8 @@ spec.loader.exec_module(tr)
 def fake_bd(tasks, ready, approved=()):
     def run(args):
         if args[0] == "comments":
-            return json.dumps([{"text": "APPROVED"}] if args[1] in approved else [{"text": "looks fine"}])
+            base = [{"text": "RED: pytest -> 2 failed"}, {"text": "GREEN: pytest -> 2 passed"}]
+            return json.dumps(base + ([{"text": "APPROVED"}] if args[1] in approved else []))
         if args[0] == "list":
             return json.dumps(tasks)
         if args[0] == "ready":
@@ -63,8 +64,9 @@ class StoryCase(unittest.TestCase):
         self.write(
             "specs/spec.md",
             "---\nkind: spec\nstory: PROJ-1\nstatus: final\n---\n\n"
-            "| # | Behaviour | Covers | Pinned by test |\n|---|---|---|---|\n"
-            "| S1 | csv out | AC1 | test_csv |\n| S2 | refuse 10001 rows | AC2 | test_refuse |\n",
+            "| # | Kind | Behaviour | Covers | Pinned by test |\n|---|---|---|---|---|\n"
+            "| S1 | example | The export shall be CSV, one row per invoice | AC1 | test_csv: header `id,total`, then one row per invoice |\n"
+            "| S2 | boundary | When 10001 rows are exported, the export shall be refused | AC2 | test_refuse: 10001 rows raises ValueError, no output |\n",
         )
         self.write(
             "grapes.md",
@@ -897,6 +899,84 @@ class AmigosAndGrapeReviewTests(StoryCase):
             tr.gate_grape_review(self.d, "kiro-9")
         with self.assertRaisesRegex(tr.GateFailure, "invalid task id"):
             tr.gate_grape_review(self.d, "../x")
+
+
+class SpecQualityTests(StoryCase):
+    HEAD = "---\nkind: spec\nstory: PROJ-1\nstatus: final\n---\n\n| # | Kind | Behaviour | Covers | Pinned by test |\n|---|---|---|---|---|\n"
+
+    def spec(self, *rows, acs=("AC1: exports are CSV",)):
+        self.story_md(acs=acs)
+        self.write("specs/spec.md", self.HEAD + "\n".join(rows) + "\n")
+        return tr.spec_quality_problems(self.d)
+
+    GOOD = "| S1 | example | The export shall be CSV | AC1 | test_csv: header `id,total`, one row per invoice |"
+
+    def test_a_well_formed_row_passes(self):
+        self.assertEqual(self.spec(self.GOOD), [])
+
+    def test_given_when_then_and_ears_are_both_accepted(self):
+        self.assertEqual(self.spec("| S1 | example | Given 2 invoices When exported Then 3 lines | AC1 | test_csv: 3 lines |"), [])
+        self.assertEqual(self.spec("| S1 | failure | When the input is empty, the export shall return the header only | AC1 | test_empty: `id,total\\n` |"), [])
+
+    def test_prose_that_is_not_a_testable_sentence_fails(self):
+        problems = self.spec("| S1 | example | csv out | AC1 | test_csv: header id,total |")
+        self.assertTrue(any("EARS" in p for p in problems), problems)
+
+    def test_vague_words_and_weak_assertions_fail(self):
+        problems = self.spec("| S1 | example | The export shall be fast and robust | AC1 | test_csv: output is not null |")
+        text = "; ".join(problems)
+        self.assertIn("`fast` is not testable", text)
+        self.assertIn("passes on a wrong result", text)
+
+    def test_a_test_with_no_values_fails(self):
+        problems = self.spec("| S1 | example | The export shall be CSV | AC1 | test_csv |")
+        self.assertTrue(any("<test name>: <exact values asserted>" in p for p in problems), problems)
+
+    def test_an_unknown_or_missing_kind_fails(self):
+        self.assertTrue(any("`Kind`" in p for p in self.spec("| S1 | happy | The export shall be CSV | AC1 | test_csv: header id,total |")))
+
+    def test_an_invariant_needs_a_property_test(self):
+        row = "| S1 | invariant | The total shall equal the sum of its lines | AC1 | %s |"
+        self.assertTrue(any("property test" in p for p in self.spec(row % "test_sum: 1+2 == 3")))
+        self.assertEqual(self.spec(row % "test_sum: property: for any lines, total == sum(lines)"), [])
+
+    def test_an_acceptance_criterion_with_a_limit_needs_a_boundary_row(self):
+        acs = ("AC1: an export of more than 10,000 invoices is refused",)
+        example = "| S1 | example | When 20000 rows are exported, the export shall be refused | AC1 | test_refuse: 20000 raises ValueError |"
+        boundary = "| S2 | boundary | When 10001 rows are exported, the export shall be refused | AC1 | test_over: 10001 raises ValueError |"
+        self.assertTrue(any("AC1 states a limit" in p for p in self.spec(example, acs=acs)))
+        self.assertEqual(self.spec(example, boundary, acs=acs), [])
+
+
+class ClarificationMarkerTests(StoryCase):
+    def test_a_needs_clarification_marker_blocks_the_plan_gate(self):
+        self.valid_plan()
+        tr.gate_plan(self.d)
+        self.write("design.md", "---\nkind: design\nstory: PROJ-1\nstatus: final\n---\nThe limit is [NEEDS CLARIFICATION: 10,000 rows or 10,000 invoices?]\n")
+        with self.assertRaisesRegex(tr.GateFailure, r"design.md still has a \[NEEDS CLARIFICATION\] marker"):
+            tr.gate_plan(self.d)
+
+
+class BuildEvidenceTests(BuildGateTests):
+    def test_a_grape_without_red_and_green_evidence_fails(self):
+        self.commit("PROJ-1 write csv\n\nTask: kiro-1")
+        self.reviewed("kiro-1")
+
+        def run(args):
+            return json.dumps([{"text": "GREEN: pytest -> 2 passed"}]) if args[0] == "comments" else fake_bd([self.closed("kiro-1")], [])(args)
+
+        with self.assertRaisesRegex(tr.GateFailure, "kiro-1 has no `RED: <command> -> <result>` comment"):
+            tr.gate_build(self.d, "e", self.repo, "main", run)
+
+    def test_a_pinned_test_that_is_in_no_file_fails(self):
+        self.write("specs/spec.md", SpecQualityTests.HEAD + SpecQualityTests.GOOD + "\n")
+        self.commit("PROJ-1 write csv\n\nTask: kiro-1", name="test_other.py")
+        with self.assertRaisesRegex(tr.GateFailure, "spec S1 names test test_csv, which is in no tracked file"):
+            self.gate([self.closed("kiro-1")])
+        (self.repo / "test_export.py").write_text("def test_csv():\n    pass\n", encoding="utf-8")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "PROJ-1 add test\n\nTask: kiro-1")
+        self.gate([self.closed("kiro-1")])
 
 
 class HandoverGateTests(StoryCase):

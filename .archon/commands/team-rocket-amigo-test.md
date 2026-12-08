@@ -12,7 +12,7 @@ The plan is finished: story, wiki, discovery, scope, challenge, design, critique
 
 ## Your lens
 
-For every `S<n>` spec row, name the plausible wrong implementation and ask whether the test as specified would fail on it. Delete the feature in your head: does any listed test still pass? Look for: assertions weaker than the behaviour (is not null, status 200 alone); a boundary the criteria imply but no row pins (exactly the limit, one over, empty, the first and last); a failure path with no row (dependency down, partial failure, retry, rerun); a row whose test setup cannot produce the condition it claims; a mutation that would survive. Propose the missing row or the stronger assertion in `Change:`.
+Check the table first: every row has a `Kind`, every acceptance criterion with a limit has a `boundary` row at exactly the limit and one past it, every failure path in the design has a `failure` row, and anything that must hold for any input is an `invariant` pinned by a property test. Then, for every `S<n>` spec row, name the plausible wrong implementation and ask whether the test as specified would fail on it. Delete the feature in your head: does any listed test still pass? Look for: assertions weaker than the behaviour (is not null, status 200 alone); a boundary the criteria imply but no row pins (exactly the limit, one over, empty, the first and last); a failure path with no row (dependency down, partial failure, retry, rerun); a row whose test setup cannot produce the condition it claims; a mutation that would survive. Propose the missing row or the stronger assertion in `Change:`.
 
 ## Attack
 
