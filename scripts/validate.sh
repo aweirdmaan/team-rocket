@@ -21,8 +21,11 @@ if python3 scripts/build_archon.py --check; then ok ".archon matches core/ + int
 echo "== interfaces/kirocrew/ is generated from core/ =="
 if python3 scripts/build_kirocrew.py --check; then ok "interfaces/kirocrew matches core/"; else bad "kirocrew drifted: run python3 scripts/build_kirocrew.py"; fi
 
+echo "== interfaces/claude/ is generated from core/ =="
+if python3 scripts/build_claude.py --check; then ok "interfaces/claude matches core/"; else bad "claude plugin drifted: run python3 scripts/build_claude.py"; fi
+
 echo "== no unresolved {{TOKENS}} in generated prompts =="
-if grep -rn --include=SKILL.md --include='*.json' '{{[A-Z_]*}}' interfaces/kirocrew/skills interfaces/kirocrew/agents >/dev/null 2>&1 || grep -rn '{{[A-Z_]*}}' .archon/commands >/dev/null 2>&1; then bad "unresolved token in a generated prompt"; else ok "all tokens resolved"; fi
+if grep -rn --include=SKILL.md --include='*.json' '{{[A-Z_]*}}' interfaces/kirocrew/skills interfaces/kirocrew/agents >/dev/null 2>&1 || grep -rn '{{[A-Z_]*}}' interfaces/claude/skills interfaces/claude/agents interfaces/claude/commands >/dev/null 2>&1 || grep -rn '{{[A-Z_]*}}' .archon/commands >/dev/null 2>&1; then bad "unresolved token in a generated prompt"; else ok "all tokens resolved"; fi
 
 echo "== kirocrew app.json lists every agent, skill and the built UI =="
 if python3 - <<'PY'
@@ -42,6 +45,20 @@ if not (app / "ui" / m["ui"]["entry"]).is_file():
 sys.exit(1 if want ^ have else 0)
 PY
 then ok "app.json"; else bad "app.json out of step with agents/skills/ui"; fi
+
+echo "== claude plugin manifest and hooks parse =="
+if python3 - <<'PY'
+import json, sys
+from pathlib import Path
+p = Path("interfaces/claude")
+m = json.loads((p / ".claude-plugin" / "plugin.json").read_text())
+h = json.loads((p / "hooks" / "hooks.json").read_text())
+bad = [k for k in ("name", "version", "description") if not m.get(k)]
+if bad or "PreToolUse" not in h.get("hooks", {}):
+    print("plugin.json/hooks.json incomplete:", bad, file=sys.stderr)
+    sys.exit(1)
+PY
+then ok "plugin.json, hooks.json"; else bad "claude plugin manifest or hooks.json"; fi
 
 echo "== unit tests =="
 if python3 -m unittest discover -s tests >/dev/null 2>&1; then ok "tests/"; else bad "tests/ (run: python3 -m unittest discover -s tests)"; fi
