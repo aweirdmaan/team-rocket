@@ -19,4 +19,4 @@ Then run `{{TR}} gate handover <story-id> --epic <epic>`. It fails on a missing 
 
 If the story has an external id, post the approved plan summary there: `{{TR}} jira comment <KEY> <file>`.
 
-Write the story id to `{{ARTIFACTS}}/story-id`.
+{{STORY_ID_OUT}}

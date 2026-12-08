@@ -6,9 +6,14 @@ All notable changes to team-rocket are documented here. Format loosely follows
 ## [3.0.0]
 
 One core, independent interfaces. This release covers the core and the Archon
-interface; the KiroCrew app and the Claude Code plugin follow.
+interface; the KiroCrew app is added below, the Claude Code plugin follows.
 
 ### Added
+- KiroCrew app (`interfaces/kirocrew/`): a story Timeline on the App Kit, generated skills and agents from
+  `core/`, and a pipeline engine (`core/pipeline.json`) that runs the plan, the three amigos, the build loop with a
+  per-grape review by a separate agent, the ship gate, PR cites gate and dev-done, deciding every advance from `tr`.
+  `tr answer` records an answer in `planning/questions.md`; `core/render.py` lets a host restate a macro and ships a
+  `kirocrew` host table; `evals/checks.py` `INTERFACES` has a kirocrew row.
 - `core/`: the process, written once. 22 canonical step prompts with host
   tokens, roles, templates, and `tr.py`, the deterministic half (stdlib only).
 - Planning moves earlier and is split: gather, discover, groom, challenge,

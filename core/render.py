@@ -16,6 +16,7 @@ MACROS: Dict[str, str] = {
     "STORY_ID_RULE": (
         "Story id: the first line of `{{ARTIFACTS}}/story-id` if it exists, otherwise the input (`{{INPUT}}`)."
     ),
+    "STORY_ID_OUT": "Write the story id, alone on one line, to `{{ARTIFACTS}}/story-id`.",
 }
 
 HOSTS: Dict[str, Dict[str, str]] = {
@@ -32,14 +33,49 @@ HOSTS: Dict[str, Dict[str, str]] = {
         "LOOP_DONE": "<promise>ALL_TASKS_COMPLETE</promise>",
         "MEMORY": "`bd remember` for cross-cutting insights",
         "PROPOSAL": "a beads issue.",
+        "KNOWLEDGE": "",
+        "GRAPE_REVIEW_ASK": (
+            "Run `sh .archon/team-rocket/grape-review.sh <story-id> <task-id> review`; "
+            "it writes `planning/grape-<task-id>.md`."
+        ),
+        "GRAPE_CONFIRM_ASK": "Run `sh .archon/team-rocket/grape-review.sh <story-id> <task-id> confirm`.",
+    },
+    # The KiroCrew app drives the pipeline from its backend: the story id is given in the task, and
+    # a grape review is a turn the backend runs when the iteration asks for one (a skill cannot
+    # spawn a second agent, and an agent must not review its own grape).
+    "kirocrew": {
+        "INPUT": "the task you were given",
+        "ARTIFACTS": "<runs>/<story-id>",
+        "TR": "tr",
+        "RULES": "~/.kiro/crew/skills/team-rocket-rules",
+        "BEADS_ENV": "Set `BEADS_DIR` as your agent prompt says before any `bd` command.",
+        "LOOP_DONE": "ALL_TASKS_COMPLETE",
+        "MEMORY": "the native `learn_add` tool, for cross-cutting insights",
+        "PROPOSAL": "label a beads issue `proposal`; the Timeline lists it for the owner to approve into a lesson.",
+        "KNOWLEDGE": (
+            " Search the project's indexed docs first with the native `local_knowledge_search` tool"
+            " before reading the code."
+        ),
+        "STORY_ID_RULE": "Story id: given in your task (`story=<id>`).",
+        "STORY_ID_OUT": "The board already knows the story id; write nothing.",
+        "GRAPE_REVIEW_ASK": (
+            "End this iteration with the line `GRAPE_REVIEW=<task-id>` instead of closing: the board then runs "
+            "the independent review (it writes `planning/grape-<task-id>.md`) and starts a new turn for you "
+            "with its findings."
+        ),
+        "GRAPE_CONFIRM_ASK": (
+            "The board runs the reviewer's confirmation after your answers; do not run it, and do not close "
+            "the task yet."
+        ),
     },
 }
 
 
 def render(text: str, host: str) -> str:
     tokens = HOSTS[host]
+    macros = {k: tokens.get(k, v) for k, v in MACROS.items()}  # a host may restate a macro
     for _ in range(3):  # macros may nest one level; three passes is a hard bound
-        text = _TOKEN.sub(lambda m: MACROS.get(m.group(1), m.group(0)), text)
+        text = _TOKEN.sub(lambda m: macros.get(m.group(1), m.group(0)), text)
     missing = set()
 
     def sub(m: "re.Match[str]") -> str:

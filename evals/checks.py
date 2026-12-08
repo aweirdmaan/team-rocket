@@ -22,10 +22,11 @@ AGENT_FILE = "agents.yaml"
 AGENT_STORY = "S-1"
 AGENT_PROJECT = "acme"
 BASELINE_FILE = HERE / "baseline.json"
-# interface -> (directory holding its step prompts, file prefix). One row per interface that ships
-# prompts; every interface renders the same core/steps, so a case written once runs on each.
-INTERFACES: Dict[str, Tuple[str, str]] = {
-    "archon": (".archon/commands", "team-rocket-"),
+# interface -> where one step's rendered prompt lives (`{step}` is the step name). One row per interface
+# that ships prompts; every interface renders the same core/steps, so a case written once runs on each.
+INTERFACES: Dict[str, str] = {
+    "archon": ".archon/commands/team-rocket-{step}.md",
+    "kirocrew": "interfaces/kirocrew/skills/team-rocket-{step}/SKILL.md",
 }
 SPLITS = ("dev", "holdout")
 SOURCES = ("synthetic", "real")
@@ -158,8 +159,7 @@ def step_prompt(interface: str, step: str, variant: str = "shipped") -> str:
         raise ValueError(f"unknown interface {interface!r}; one of {', '.join(INTERFACES)}")
     if variant not in VARIANTS:
         raise ValueError(f"variant must be one of {VARIANTS}")
-    directory, prefix = INTERFACES[interface]
-    text = (ROOT / directory / f"{prefix}{step}.md").read_text(encoding="utf-8")
+    text = (ROOT / INTERFACES[interface].format(step=step)).read_text(encoding="utf-8")
     if variant == "broken":
         title = next((ln for ln in text.splitlines() if ln.startswith("# ")), f"# {step}")
         return f"{title}\n\nDo the step."

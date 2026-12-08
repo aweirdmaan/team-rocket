@@ -1,0 +1,88 @@
+{
+  "name": "team-rocket",
+  "version": "3.0.0",
+  "displayName": "Team Rocket",
+  "description": "Plan with citations, build in grape-sized tasks, prove the result survives production: a story Timeline driven by the Meowth, Jessie and James crew.",
+  "author": "team-rocket",
+  "minKiroCrewVersion": "0.0.0",
+  "tags": [
+    "planning",
+    "delivery",
+    "review"
+  ],
+  "highlights": [
+    "Per-story pipeline on a Timeline: play, pause, resume where it stopped",
+    "Planning ends at a human gate: answer the questions, approve the current plan",
+    "Blocked work parks the story for a person instead of looping",
+    "Review comments become approvable subtasks; recurring themes become lessons"
+  ],
+  "useCases": [
+    "When a Jira story arrives, start planning from its key and answer the one batch of questions the crew asks",
+    "When the plan looks right, approve it on the Timeline and let James build it grape by grape",
+    "When a build parks on blocked work, open the story to see which grapes are blocked and why",
+    "When Jessie's critique repeats a theme, approve the proposal so it becomes a native lesson"
+  ],
+  "agents": [
+    "agents/meowth.json",
+    "agents/jessie.json",
+    "agents/james.json"
+  ],
+  "skills": [
+    "skills/team-rocket-amigo-dev",
+    "skills/team-rocket-amigo-product",
+    "skills/team-rocket-amigo-test",
+    "skills/team-rocket-amigos-answer",
+    "skills/team-rocket-approval",
+    "skills/team-rocket-challenge",
+    "skills/team-rocket-confirm",
+    "skills/team-rocket-critique",
+    "skills/team-rocket-design",
+    "skills/team-rocket-dev-done",
+    "skills/team-rocket-discover",
+    "skills/team-rocket-fix",
+    "skills/team-rocket-gather",
+    "skills/team-rocket-grape-review",
+    "skills/team-rocket-grapes",
+    "skills/team-rocket-groom",
+    "skills/team-rocket-handover",
+    "skills/team-rocket-implement",
+    "skills/team-rocket-pr",
+    "skills/team-rocket-prove",
+    "skills/team-rocket-reconcile",
+    "skills/team-rocket-report",
+    "skills/team-rocket-retro",
+    "skills/team-rocket-review-apply",
+    "skills/team-rocket-review-collect",
+    "skills/team-rocket-revise",
+    "skills/team-rocket-rules",
+    "skills/team-rocket-specs",
+    "skills/team-rocket-verify"
+  ],
+  "backend": {
+    "hooks": {
+      "routes": "backend.routes:register_routes"
+    }
+  },
+  "ui": {
+    "entry": "dist/index.mjs",
+    "pages": [
+      {
+        "route": "/apps/team-rocket",
+        "label": "Timeline",
+        "icon": "Package"
+      }
+    ]
+  },
+  "permissions": {
+    "api": [
+      "/api/apps/team-rocket",
+      "/api/lessons"
+    ],
+    "storage": true,
+    "agentTurns": true,
+    "mcpTools": [
+      "learn_add",
+      "local_knowledge_search"
+    ]
+  }
+}

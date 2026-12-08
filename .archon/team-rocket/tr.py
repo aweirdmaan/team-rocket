@@ -485,6 +485,24 @@ def question_ids(d: Path) -> List[str]:
     return [str(e["id"]) for e in parse_questions(q.read_text(encoding="utf-8"))] if q.is_file() else []
 
 
+def set_answer(d: Path, qid: str, text: str) -> None:
+    """Record the human's answer to one question in planning/questions.md, replacing any earlier one."""
+    q = planning_file(d, "questions.md")
+    lines = q.read_text(encoding="utf-8").splitlines() if q.is_file() else []
+    heads = [i for i, ln in enumerate(lines) if _QUESTION_HEAD.match(ln)]
+    start = next((i for i in heads if _QUESTION_HEAD.match(lines[i]).group(1) == qid), None)  # type: ignore[union-attr]
+    if start is None:
+        raise GateFailure(f"no question {qid} in {q}")
+    end = next((i for i in heads if i > start), len(lines))
+    entry = lines[start + 1 : end]
+    at = next((i for i, ln in enumerate(entry) if _ANSWER_LINE.match(ln)), None)
+    kept = entry if at is None else entry[:at]  # the old answer runs to the end of the entry
+    while kept and not kept[-1].strip():
+        kept.pop()
+    lines[start + 1 : end] = kept + [f"> Answer: {text}", ""]
+    q.write_text("\n".join(lines).rstrip("\n") + "\n", encoding="utf-8")
+
+
 def unanswered(d: Path) -> List[str]:
     q = planning_file(d, "questions.md")
     if not q.is_file():
@@ -1103,14 +1121,25 @@ def migrate_legacy(old: Path, root: Path, project: Optional[str], run: bool = Tr
 Runner = Callable[[Sequence[str]], str]
 
 
-def bd_runner(args: Sequence[str]) -> str:
-    exe = os.environ.get("TR_BD", "bd")
-    proc = subprocess.run(
-        [exe, *args], capture_output=True, text=True, encoding="utf-8", timeout=120, check=False
-    )
-    if proc.returncode != 0:
-        raise GateFailure(f"bd {' '.join(args)} failed: {proc.stderr.strip() or proc.stdout.strip()}")
-    return proc.stdout
+def make_bd_runner(beads_dir: Optional[str] = None) -> Runner:
+    """A runner for `bd`, aimed at one beads database without touching os.environ."""
+
+    def run_bd(args: Sequence[str]) -> str:
+        exe = os.environ.get("TR_BD", "bd")
+        env = dict(os.environ)
+        if beads_dir:
+            env["BEADS_DIR"] = beads_dir
+        proc = subprocess.run(
+            [exe, *args], capture_output=True, text=True, encoding="utf-8", timeout=120, check=False, env=env
+        )
+        if proc.returncode != 0:
+            raise GateFailure(f"bd {' '.join(args)} failed: {proc.stderr.strip() or proc.stdout.strip()}")
+        return proc.stdout
+
+    return run_bd
+
+
+bd_runner = make_bd_runner()
 
 
 def _issues(raw: str) -> List[dict]:
@@ -1502,6 +1531,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("story")
     s.add_argument("--grep", help="keep pages whose frontmatter mentions this")
 
+    s = sub.add_parser("answer", help="record the human's answer to one question in planning/questions.md")
+    s.add_argument("story")
+    s.add_argument("question")
+    s.add_argument("text")
+
     s = sub.add_parser("approve", help="record human approval of the current plan")
     s.add_argument("story")
     s.add_argument("--by", default=os.environ.get("USER", "human"))
@@ -1582,6 +1616,8 @@ def run(argv: Optional[Sequence[str]] = None, bd: Runner = bd_runner) -> int:
             for pg in wiki_pages(item(), args.grep):
                 tags = pg["tags"] if isinstance(pg["tags"], list) else []
                 print(f"{pg['path']} | {pg['source'] or '?'} | {pg['title'] or '(no title)'} | {pg['summary'] or '(no summary)'}" + (f" | {', '.join(tags)}" if tags else ""))
+        elif args.cmd == "answer":
+            set_answer(item(), args.question, args.text)
         elif args.cmd == "approve":
             print(approve(item(), args.by))
         elif args.cmd == "gate":

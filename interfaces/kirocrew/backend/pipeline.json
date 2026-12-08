@@ -1,0 +1,34 @@
+{
+  "roles": {
+    "gather": "meowth", "discover": "meowth", "groom": "meowth", "challenge": "jessie", "reconcile": "meowth",
+    "design": "meowth", "critique": "jessie", "revise": "meowth", "specs": "meowth", "grapes": "meowth",
+    "amigo-product": "jessie", "amigo-dev": "jessie", "amigo-test": "jessie", "amigos-answer": "meowth",
+    "approval": "meowth", "handover": "meowth", "implement": "james", "grape-review": "jessie",
+    "verify": "jessie", "fix": "james", "confirm": "jessie", "pr": "james", "report": "meowth",
+    "retro": "meowth", "dev-done": "meowth",
+    "prove": "jessie", "review-collect": "meowth", "review-apply": "james"
+  },
+  "reviewers": ["challenge", "critique", "amigo-product", "amigo-dev", "amigo-test", "grape-review", "verify", "confirm"],
+  "plan": [
+    "gather", "discover", "groom", "challenge", "reconcile", "design", "critique", "revise",
+    "specs", "grapes", "amigo-product", "amigo-dev", "amigo-test", "amigos-answer"
+  ],
+  "build": [
+    "approval", "handover", "implement", "verify", "fix", "confirm", "pr", "report", "retro", "dev-done"
+  ],
+  "loops": ["implement"],
+  "gates": {
+    "reconcile": {"gate": "review", "kind": "challenge"},
+    "revise": {"gate": "review", "kind": "critique"},
+    "amigos-answer": {"gate": "plan"},
+    "handover": {"gate": "handover", "epic": true},
+    "implement": {"gate": "build", "epic": true, "repo": true},
+    "confirm": {"gate": "ship"},
+    "pr": {"gate": "cites"}
+  },
+  "verdicts": {
+    "approval": "approve-verdict",
+    "confirm": "confirm-verdict",
+    "dev-done": "dev-done-verdict"
+  }
+}

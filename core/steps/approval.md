@@ -26,4 +26,4 @@ printf 'PASS\n' > "{{ARTIFACTS}}/approve-verdict"        # the gate passed
 printf 'FAIL\n%s\n' "<the gate's reason>" > "{{ARTIFACTS}}/approve-verdict"
 ```
 
-On PASS also write the story id to `{{ARTIFACTS}}/story-id`. Handover copies the answers onto the tasks. A missing verdict file fails closed.
+On PASS: {{STORY_ID_OUT}} Handover copies the answers onto the tasks. A missing verdict file fails closed.
