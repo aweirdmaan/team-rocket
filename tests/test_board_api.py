@@ -28,7 +28,7 @@ class ListingTests(BoardCase):
         _, body = await self.get("/phases")
         steps = body["phases"][0]["tasks"]
         self.assertEqual(body["phases"][0]["key"], "pipeline")
-        for s in ("amigo-product", "amigo-dev", "amigo-test", "amigos-answer", "handover", "implement", "dev-done"):
+        for s in ("amigo-product", "amigo-dev", "amigo-test", "amigos-answer", "handover", "implement", "wrap-up"):
             self.assertIn(s, steps)
         self.assertNotIn("rocket-ideate", steps)
 
@@ -46,7 +46,7 @@ class ListingTests(BoardCase):
         (self.stories / "PROJ-1" / "pipeline-state.json").write_text('{"state": "needs_human", "step": "design", "reason": "x"}')
         _, body = await self.get("/stories/PROJ-1/history")
         by = {h["task_key"]: h["status"] for h in body["history"] + [body["current_run"]]}
-        self.assertEqual((by["gather"], by["groom"], by["design"]), ("completed", "completed", "gate_failed"))
+        self.assertEqual((by["gather"], by["analyze"], by["design"]), ("completed", "completed", "gate_failed"))
         self.assertNotIn("critique", by)
         self.assertEqual(body["current_run"]["task_key"], "design")
         self.assertNotIn("design", [h["task_key"] for h in body["history"]])  # the screen adds current_run: no duplicate try
@@ -386,7 +386,7 @@ class ControlTests(BoardCase):
         (self.stories / "PROJ-1" / "pipeline-state.json").write_text('{"state": "done", "step": "dev-done", "reason": ""}')
         await self.post(f"{B}/stories/PROJ-1/resume-planning")
         await routes._tasks["PROJ-1"]
-        self.assertTrue(self.turns.calls[0][0].startswith("team-rocket-PROJ-1-discover"))
+        self.assertTrue(self.turns.calls[0][0].startswith("team-rocket-PROJ-1-analyze"))
 
     async def test_a_loop_back_while_the_pipeline_runs_is_refused(self):
         await self.new(repo=str(self.turns.repo))

@@ -32,6 +32,10 @@ export interface PipelineGraph {
   depends_on: Record<string, string[]>
   extra: string[]
   loops: { from: string; to: string; label?: string }[]
+  /** SDLC name shown for each step. */
+  labels?: Record<string, string>
+  /** The groups the board folds steps into: every step is in exactly one. */
+  stages?: { key: string; label: string; steps: string[] }[]
 }
 
 export interface PhaseDef {

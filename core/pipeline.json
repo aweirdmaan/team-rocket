@@ -32,7 +32,7 @@
     "dev-done": "dev-done-verdict"
   },
   "graph": {
-    "_doc": "What the board draws; the engine ignores it. depends_on: a step with no entry follows the one before it in plan+build. extra: nodes that are not engine steps yet (the PR review round, see CONSOLIDATION-PLAN). loops: a path back, drawn as a curve.",
+    "_doc": "What the board draws; the engine ignores it. depends_on: a step with no entry follows the one before it in plan+build. extra: nodes that are not engine steps yet (the PR review round, see CONSOLIDATION-PLAN). loops: a path back, drawn as a curve. labels: the SDLC name shown for each step. stages: the groups the board folds steps into; every step is in exactly one.",
     "depends_on": {
       "amigo-product": ["grapes"],
       "amigo-dev": ["grapes"],
@@ -47,6 +47,48 @@
       "dev-done": ["retro", "pr-merge-ready"]
     },
     "extra": ["pr-collect", "pr-triage", "pr-apply", "pr-verify", "pr-reply", "pr-merge-ready"],
+      "labels": {
+        "gather": "Requirements intake",
+        "discover": "Domain discovery",
+        "groom": "Backlog refinement",
+        "challenge": "Requirements review",
+        "reconcile": "Review resolution",
+        "design": "Solution design",
+        "critique": "Design review",
+        "revise": "Design rework",
+        "specs": "Specification by example",
+        "grapes": "Work breakdown",
+        "amigo-product": "Three Amigos: product",
+        "amigo-dev": "Three Amigos: development",
+        "amigo-test": "Three Amigos: testing",
+        "amigos-answer": "Amigos resolution",
+        "approval": "Plan approval",
+        "handover": "Task creation",
+        "implement": "Implementation",
+        "verify": "Code review",
+        "fix": "Rework",
+        "confirm": "Acceptance",
+        "pr": "Pull request",
+        "report": "Delivery report",
+        "retro": "Retrospective",
+        "dev-done": "Definition of done",
+        "pr-collect": "Collect review comments",
+        "pr-triage": "Triage comments",
+        "pr-apply": "Apply changes",
+        "pr-verify": "Verify changes",
+        "pr-reply": "Reply to reviewers",
+        "pr-merge-ready": "Merge readiness"
+      },
+      "stages": [
+        {"key": "requirements", "label": "Requirements", "steps": ["gather", "discover", "groom", "challenge", "reconcile"]},
+        {"key": "design", "label": "Design", "steps": ["design", "critique", "revise"]},
+        {"key": "specification", "label": "Specification", "steps": ["specs", "grapes", "amigo-product", "amigo-dev", "amigo-test", "amigos-answer"]},
+        {"key": "approval", "label": "Approval", "steps": ["approval"]},
+        {"key": "build", "label": "Build", "steps": ["handover", "implement"]},
+        {"key": "verification", "label": "Verification", "steps": ["verify", "fix", "confirm"]},
+        {"key": "delivery", "label": "Delivery", "steps": ["pr", "report", "retro", "dev-done"]},
+        {"key": "review-round", "label": "Review round", "steps": ["pr-collect", "pr-triage", "pr-apply", "pr-verify", "pr-reply", "pr-merge-ready"]}
+      ],
     "loops": [
       {"from": "pr-verify", "to": "pr-apply", "label": "gate failed: one more try"},
       {"from": "pr-reply", "to": "pr-collect", "label": "new comments: next round"}

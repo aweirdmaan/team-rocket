@@ -26,9 +26,9 @@ from typing import Awaitable, Callable, Dict, List, Optional
 RunTurn = Callable[[str, str, str], Awaitable[str]]  # (label, text, agent) -> reply
 MAX_IMPLEMENT_ITERATIONS = 25
 GRAPE_REVIEW_LINE = re.compile(r"^GRAPE_REVIEW=([A-Za-z0-9._-]+)\s*$", re.MULTILINE)
-CODE_STEPS = ("gather", "discover")  # steps that read the workspace repository: clone before the first, so no step searches outside it
+CODE_STEPS = ("gather", "analyze")  # steps that read the workspace repository: clone before the first, so no step searches outside it
 QUESTIONS_REASON = "answer the open questions"
-QUESTIONS_EXEMPT = ("gather", "discover", "groom", "approval")  # these raise the questions (groom reads discover's and adds its own); approval has its own gate
+QUESTIONS_EXEMPT = ("gather", "analyze", "approval")  # these raise the questions (analyze is discover then groom); approval has its own gate
 # Every other planning step waits for open questions: nothing is built on top of an unanswered one.
 WORKSPACE_FILE = "workspace"  # file in the work item: the name of the workspace the story belongs to
 REPO_SOURCE = "repo-source"  # file in the work item: where to clone the repository from
@@ -66,6 +66,7 @@ class Pipeline:
         self.steps: List[str] = pipeline["plan"] + pipeline["build"]
         self.plan_steps: List[str] = list(pipeline["plan"])
         self.plan_last: str = pipeline["plan"][-1]
+        self.folded: Dict[str, str] = pipeline.get("folded", {})
         self.roles: Dict[str, str] = pipeline["roles"]
         self.gates: Dict[str, dict] = pipeline.get("gates", {})
         self.verdicts: Dict[str, str] = pipeline.get("verdicts", {})
@@ -84,9 +85,12 @@ class Pipeline:
 
     def read(self) -> dict:
         try:
-            return json.loads(self._state_file.read_text(encoding="utf-8"))
+            data = json.loads(self._state_file.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return {"state": "idle", "step": self.steps[0], "reason": ""}
+        if data.get("step") in self.folded:  # stopped before the steps were folded: resume at the node that now holds it
+            data["step"] = self.folded[data["step"]]
+        return data
 
     def _write(self, state: str, step: str, reason: str = "") -> dict:
         data = {"state": state, "step": step, "reason": reason}
@@ -267,7 +271,7 @@ class Pipeline:
         if step == "implement":
             return await self._implement()
         await self._turn(step, "The input is in input.md in the work item directory (the path is below)." if step == "gather" else "")
-        if step == "grapes" and hasattr(self.tr, "plan_changes"):
+        if step == "specify" and hasattr(self.tr, "plan_changes"):
             for line in self.tr.plan_changes(self.dir):
                 self._note("info", f"replan: {line}", step)
         if step == "gather":
@@ -275,7 +279,7 @@ class Pipeline:
                 self.tr.story_epic(self.dir)
             except self.tr.GateFailure as exc:
                 return self._write("needs_human", step, f"gather did not record the epic: {exc}")
-        if step == "dev-done":
+        if step == "wrap-up":  # the delivery wrap-up ends with the definition of done: the verdict is its gate
             return self._dev_done(step)
         refusal = self._gate(step)
         if refusal is not None and step in ("reconcile", "revise", "amigos-answer"):

@@ -1,55 +1,271 @@
 {
   "roles": {
-    "gather": "meowth", "discover": "meowth", "groom": "meowth", "challenge": "jessie", "reconcile": "meowth",
-    "design": "meowth", "critique": "jessie", "revise": "meowth", "specs": "meowth", "grapes": "meowth",
-    "amigo-product": "jessie", "amigo-dev": "jessie", "amigo-test": "jessie", "amigos-answer": "meowth",
-    "approval": "meowth", "handover": "meowth", "implement": "james", "grape-review": "jessie",
-    "verify": "jessie", "fix": "james", "confirm": "jessie", "pr": "james", "report": "meowth",
-    "retro": "meowth", "dev-done": "meowth",
-    "prove": "jessie", "review-collect": "meowth", "review-apply": "james"
+    "gather": "meowth",
+    "challenge": "jessie",
+    "reconcile": "meowth",
+    "design": "meowth",
+    "critique": "jessie",
+    "revise": "meowth",
+    "amigo-product": "jessie",
+    "amigo-dev": "jessie",
+    "amigo-test": "jessie",
+    "amigos-answer": "meowth",
+    "approval": "meowth",
+    "handover": "meowth",
+    "implement": "james",
+    "grape-review": "jessie",
+    "verify": "jessie",
+    "fix": "james",
+    "confirm": "jessie",
+    "pr": "james",
+    "prove": "jessie",
+    "review-collect": "meowth",
+    "review-apply": "james",
+    "analyze": "meowth",
+    "specify": "meowth",
+    "wrap-up": "meowth"
   },
-  "reviewers": ["challenge", "critique", "amigo-product", "amigo-dev", "amigo-test", "grape-review", "verify", "confirm"],
+  "reviewers": [
+    "challenge",
+    "critique",
+    "amigo-product",
+    "amigo-dev",
+    "amigo-test",
+    "grape-review",
+    "verify",
+    "confirm"
+  ],
   "plan": [
-    "gather", "discover", "groom", "challenge", "reconcile", "design", "critique", "revise",
-    "specs", "grapes", "amigo-product", "amigo-dev", "amigo-test", "amigos-answer"
+    "gather",
+    "analyze",
+    "challenge",
+    "reconcile",
+    "design",
+    "critique",
+    "revise",
+    "specify",
+    "amigo-product",
+    "amigo-dev",
+    "amigo-test",
+    "amigos-answer"
   ],
   "build": [
-    "approval", "handover", "implement", "verify", "fix", "confirm", "pr", "report", "retro", "dev-done"
+    "approval",
+    "handover",
+    "implement",
+    "verify",
+    "fix",
+    "confirm",
+    "pr",
+    "wrap-up"
   ],
-  "loops": ["implement"],
+  "loops": [
+    "implement"
+  ],
   "gates": {
-    "reconcile": {"gate": "review", "kind": "challenge"},
-    "revise": {"gate": "review", "kind": "critique"},
-    "amigos-answer": {"gate": "plan"},
-    "handover": {"gate": "handover", "epic": true},
-    "implement": {"gate": "build", "epic": true, "repo": true},
-    "confirm": {"gate": "ship"},
-    "pr": {"gate": "cites"}
+    "reconcile": {
+      "gate": "review",
+      "kind": "challenge"
+    },
+    "revise": {
+      "gate": "review",
+      "kind": "critique"
+    },
+    "amigos-answer": {
+      "gate": "plan"
+    },
+    "handover": {
+      "gate": "handover",
+      "epic": true
+    },
+    "implement": {
+      "gate": "build",
+      "epic": true,
+      "repo": true
+    },
+    "confirm": {
+      "gate": "ship"
+    },
+    "pr": {
+      "gate": "cites"
+    }
   },
   "verdicts": {
     "approval": "approve-verdict",
     "confirm": "confirm-verdict",
-    "dev-done": "dev-done-verdict"
+    "wrap-up": "dev-done-verdict"
   },
   "graph": {
-    "_doc": "What the board draws; the engine ignores it. depends_on: a step with no entry follows the one before it in plan+build. extra: nodes that are not engine steps yet (the PR review round, see CONSOLIDATION-PLAN). loops: a path back, drawn as a curve.",
+    "_doc": "What the board draws; the engine ignores it. depends_on: a step with no entry follows the one before it in plan+build. extra: nodes that are not engine steps yet (the PR review round, see CONSOLIDATION-PLAN). loops: a path back, drawn as a curve. labels: the SDLC name shown for each step. stages: the groups the board folds steps into; every step is in exactly one.",
     "depends_on": {
-      "amigo-product": ["grapes"],
-      "amigo-dev": ["grapes"],
-      "amigo-test": ["grapes"],
-      "amigos-answer": ["amigo-product", "amigo-dev", "amigo-test"],
-      "pr-collect": ["pr"],
-      "pr-triage": ["pr-collect"],
-      "pr-apply": ["pr-triage"],
-      "pr-verify": ["pr-apply"],
-      "pr-reply": ["pr-verify"],
-      "pr-merge-ready": ["pr-reply"],
-      "dev-done": ["retro", "pr-merge-ready"]
+      "amigo-product": [
+        "specify"
+      ],
+      "amigo-dev": [
+        "specify"
+      ],
+      "amigo-test": [
+        "specify"
+      ],
+      "amigos-answer": [
+        "amigo-product",
+        "amigo-dev",
+        "amigo-test"
+      ],
+      "pr-collect": [
+        "pr"
+      ],
+      "pr-triage": [
+        "pr-collect"
+      ],
+      "pr-apply": [
+        "pr-triage"
+      ],
+      "pr-verify": [
+        "pr-apply"
+      ],
+      "pr-reply": [
+        "pr-verify"
+      ],
+      "pr-merge-ready": [
+        "pr-reply"
+      ],
+      "wrap-up": [
+        "pr-merge-ready"
+      ]
     },
-    "extra": ["pr-collect", "pr-triage", "pr-apply", "pr-verify", "pr-reply", "pr-merge-ready"],
+    "extra": [
+      "pr-collect",
+      "pr-triage",
+      "pr-apply",
+      "pr-verify",
+      "pr-reply",
+      "pr-merge-ready"
+    ],
+    "labels": {
+      "gather": "Requirements intake",
+      "challenge": "Requirements review",
+      "reconcile": "Review resolution",
+      "design": "Solution design",
+      "critique": "Design review",
+      "revise": "Design rework",
+      "amigo-product": "Three Amigos: product",
+      "amigo-dev": "Three Amigos: development",
+      "amigo-test": "Three Amigos: testing",
+      "amigos-answer": "Amigos resolution",
+      "approval": "Plan approval",
+      "handover": "Task creation",
+      "implement": "Implementation",
+      "verify": "Code review",
+      "fix": "Rework",
+      "confirm": "Acceptance",
+      "pr": "Pull request",
+      "pr-collect": "Collect review comments",
+      "pr-triage": "Triage comments",
+      "pr-apply": "Apply changes",
+      "pr-verify": "Verify changes",
+      "pr-reply": "Reply to reviewers",
+      "pr-merge-ready": "Merge readiness",
+      "analyze": "Requirements analysis",
+      "specify": "Specification and work breakdown",
+      "wrap-up": "Delivery wrap-up"
+    },
+    "stages": [
+      {
+        "key": "requirements",
+        "label": "Requirements",
+        "steps": [
+          "gather",
+          "analyze",
+          "challenge",
+          "reconcile"
+        ]
+      },
+      {
+        "key": "design",
+        "label": "Design",
+        "steps": [
+          "design",
+          "critique",
+          "revise"
+        ]
+      },
+      {
+        "key": "specification",
+        "label": "Specification",
+        "steps": [
+          "specify",
+          "amigo-product",
+          "amigo-dev",
+          "amigo-test",
+          "amigos-answer"
+        ]
+      },
+      {
+        "key": "approval",
+        "label": "Approval",
+        "steps": [
+          "approval"
+        ]
+      },
+      {
+        "key": "build",
+        "label": "Build",
+        "steps": [
+          "handover",
+          "implement"
+        ]
+      },
+      {
+        "key": "verification",
+        "label": "Verification",
+        "steps": [
+          "verify",
+          "fix",
+          "confirm"
+        ]
+      },
+      {
+        "key": "delivery",
+        "label": "Delivery",
+        "steps": [
+          "pr",
+          "wrap-up"
+        ]
+      },
+      {
+        "key": "review-round",
+        "label": "Review round",
+        "steps": [
+          "pr-collect",
+          "pr-triage",
+          "pr-apply",
+          "pr-verify",
+          "pr-reply",
+          "pr-merge-ready"
+        ]
+      }
+    ],
     "loops": [
-      {"from": "pr-verify", "to": "pr-apply", "label": "gate failed: one more try"},
-      {"from": "pr-reply", "to": "pr-collect", "label": "new comments: next round"}
+      {
+        "from": "pr-verify",
+        "to": "pr-apply",
+        "label": "gate failed: one more try"
+      },
+      {
+        "from": "pr-reply",
+        "to": "pr-collect",
+        "label": "new comments: next round"
+      }
     ]
+  },
+  "folded": {
+    "dev-done": "wrap-up",
+    "discover": "analyze",
+    "grapes": "specify",
+    "groom": "analyze",
+    "report": "wrap-up",
+    "retro": "wrap-up",
+    "specs": "specify"
   }
 }

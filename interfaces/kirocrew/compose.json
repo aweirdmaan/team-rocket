@@ -1,0 +1,18 @@
+{
+  "_doc": "KiroCrew runs fewer, larger nodes than the core pipeline: each entry folds consecutive steps that the SAME agent does, with no review boundary between them, into one agent turn. The parts stay the source (core/steps/<part>.md, tested one by one in evals/); scripts/build_kirocrew.py composes them into skills/team-rocket-<node>/SKILL.md and writes the derived pipeline to backend/pipeline.json. Archon and the Claude plugin keep the fine-grained steps.",
+  "analyze": {
+    "label": "Requirements analysis",
+    "description": "Discover the domain from the repository and sources, then refine the backlog item: scope, questions, risks",
+    "parts": ["discover", "groom"]
+  },
+  "specify": {
+    "label": "Specification and work breakdown",
+    "description": "Write the specification by example, then break it into grapes (vertical slices) that each pin spec rows",
+    "parts": ["specs", "grapes"]
+  },
+  "wrap-up": {
+    "label": "Delivery wrap-up",
+    "description": "Write the delivery report and the retrospective, then check the definition of done",
+    "parts": ["report", "retro", "dev-done"]
+  }
+}

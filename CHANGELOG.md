@@ -9,6 +9,12 @@ One core, independent interfaces: the core, the Archon interface, the KiroCrew
 app and the Claude Code plugin.
 
 ### Added
+- KiroCrew folds consecutive same-agent steps into one node (`interfaces/kirocrew/compose.json`): analyze, specify and
+  wrap-up (24 nodes become 20). `scripts/build_kirocrew.py` composes their skills from the parts and derives
+  `backend/pipeline.json`; folding a reviewer or a gated step is refused. The board names every step in SDLC terms and
+  groups steps into stages (`graph.labels`, `graph.stages`). Eval cases may list `interfaces`; three cases cover the
+  folded nodes (`evals/cases/steps.yaml`). Looping to planning now restarts at `analyze`, archives the earlier plan
+  and drops the old approval.
 - Claude Code plugin (`interfaces/claude/`): `/team-rocket:plan`, `implement`, `dev-done`, `prove`, `review` and
   `proposals` commands, with the steps as skills generated from `core/` (`scripts/build_claude.py`, drift-checked) and
   the roles as subagents pinned to different models (jessie, the reviewer, on opus; meowth and james on sonnet,

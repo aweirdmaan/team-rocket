@@ -61,3 +61,15 @@ class ChatAgentsTest(unittest.TestCase):
         used.add(re.search(r"const NORMAL_AGENT = '([a-z-]+)'", src).group(1))
         declared = set(json.loads((APP / "app.json").read_text())["permissions"]["chatLaunch"]["agents"])
         self.assertEqual(used - declared, set(), "the host refuses a chat with an agent the manifest does not declare")
+
+
+class PipelineStagesTest(unittest.TestCase):
+    def test_every_step_has_an_sdlc_label_and_sits_in_exactly_one_stage(self):
+        import json
+        d = json.loads((APP / "backend" / "pipeline.json").read_text())  # the nodes the board runs
+        g = d["graph"]
+        steps = set(d["plan"]) | set(d["build"]) | set(g["extra"])
+        staged = [s for st in g["stages"] for s in st["steps"]]
+        self.assertEqual(sorted(staged), sorted(steps), "each step belongs to one stage")
+        self.assertEqual(set(g["labels"]), steps)
+        self.assertTrue(all(v.strip() for v in g["labels"].values()))

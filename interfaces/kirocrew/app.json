@@ -32,6 +32,7 @@
     "skills/team-rocket-amigo-product",
     "skills/team-rocket-amigo-test",
     "skills/team-rocket-amigos-answer",
+    "skills/team-rocket-analyze",
     "skills/team-rocket-approval",
     "skills/team-rocket-challenge",
     "skills/team-rocket-confirm",
@@ -55,8 +56,10 @@
     "skills/team-rocket-review-collect",
     "skills/team-rocket-revise",
     "skills/team-rocket-rules",
+    "skills/team-rocket-specify",
     "skills/team-rocket-specs",
-    "skills/team-rocket-verify"
+    "skills/team-rocket-verify",
+    "skills/team-rocket-wrap-up"
   ],
   "backend": {
     "hooks": {

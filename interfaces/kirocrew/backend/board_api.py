@@ -470,7 +470,7 @@ def routes(host: Any, Route: Callable[..., Any]) -> List[Any]:
             host.tr.archive_plan(d, datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ"))
             # The approval was of the old plan's hashes; a re-scoped plan has to be approved again.
             (d / "planning" / "approval.md").unlink(missing_ok=True)
-        return await restart_at(request, ctx, "discover", "looped back to planning by a person")
+        return await restart_at(request, ctx, "analyze", "looped back to planning by a person")
 
     async def record_chat(request: web.Request, ctx: Any) -> web.StreamResponse:
         d = host.item(ctx, request.match_info["story"])
@@ -486,7 +486,7 @@ def routes(host: Any, Route: Callable[..., Any]) -> List[Any]:
         return host.json({"ok": True})
 
     async def advance(request: web.Request, ctx: Any) -> web.StreamResponse:
-        return host.err("unsupported", "a story finishes when the pipeline reaches dev-done; there is no separate review step here", 400)
+        return host.err("unsupported", "a story finishes when the pipeline reaches its wrap-up; there is no separate review step here", 400)
 
     async def comment(request: web.Request, ctx: Any) -> web.StreamResponse:
         story = request.match_info["story"]
