@@ -26,7 +26,7 @@ class CaseTests(unittest.TestCase):
         cases = checks.load_cases()
         self.assertGreaterEqual(len(cases), 12)
         for interface in checks.INTERFACES:
-            for case in cases:
+            for case in checks.select(cases, interface=interface):
                 with self.subTest(interface=interface, case=case["id"]):
                     text = checks.step_prompt(interface, case["vars"]["step"])
                     self.assertNotIn("{{", text)  # rendered: no unresolved host token

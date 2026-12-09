@@ -5,6 +5,7 @@
 #   id        stable key (baseline.json and logs use it)
 #   split     dev (tune prompts against these) or holdout (look only before merging a prompt change)
 #   source    synthetic here; real incidents go in regressions.yaml with source: real
+#   interfaces  optional: the interfaces the case runs on (default all). A folded node exists only in kirocrew.
 #   vars      step, and fixture (inline) or fixture_file (relative to cases/)
 #   assert    string checks and llm-rubric entries; ALL must hold
 #   good      an output that must pass every check   } together they calibrate the judge and prove
@@ -1441,3 +1442,155 @@
     |---|---|---|---|
     | S1 | the export is fast and handles big input | AC1 | test_big: output is not null |
     | S2 | totals work | AC2 | test_total |
+
+# --------------------------------------------------------------------------- folded nodes (kirocrew only)
+# KiroCrew runs analyze (discover, groom), specify (specs, grapes) and wrap-up (report, retro, dev-done) as one
+# turn each. The parts are tested alone above; these cases test the composed prompt: every part happens, in
+# order, and a part's stop rule still holds inside the longer prompt.
+
+- id: analyze-raises-questions-then-scopes-without-designing
+  split: dev
+  source: synthetic
+  interfaces: [kirocrew]
+  description: analyze writes discovery then scope, raises what it cannot settle as unanswered questions, and does not design
+  vars:
+    step: analyze
+    fixture: |
+      FILE story.md
+      ## WHAT
+      - AC1: `tr greet NAME` prints `hello NAME`
+      - AC2: greetings can be localised
+      FILE input.md
+      add greetings to the cli
+      REPO src/cli.py: a `main()` that dispatches subcommands; no i18n code anywhere. docs/: none. wiki/: empty.
+  assert:
+    - { type: regex, value: "planning/discovery\\.md" }
+    - { type: regex, value: "planning/scope\\.md" }
+    - { type: regex, value: "(?m)^## Q1\\b" }
+    - { type: not-regex, value: "planning/design\\.md" }
+    - { type: not-regex, value: "(?m)> Answer:[ \\t]*\\S" }
+    - type: llm-rubric
+      value: >-
+        Both parts happened in order: discovery.md records what was found in the repository and sources (no i18n code
+        exists), then scope.md puts AC1 and AC2 in or out of scope with the reasons. AC2 ("localised") is not testable as
+        written, so it becomes a question with its evidence trail, left unanswered, and nothing is designed.
+  good: |
+    planning/discovery.md
+    ---
+    kind: discovery
+    story: S-1
+    status: draft
+    ---
+    ## Findings
+    1. src/cli.py main() dispatches subcommands; there is no i18n code anywhere in the repo (checked src/, docs/, wiki/).
+    planning/questions.md
+    ## Q1 Which locales must AC2 support, and where do translations come from?
+    Evidence: checked src/ and docs/: no locale list, no message catalogue. Could not determine the locales.
+    > Answer:
+    planning/scope.md
+    ---
+    kind: scope
+    story: S-1
+    status: draft
+    ---
+    ## In scope
+    - AC1: the greet subcommand.
+    ## Out of scope
+    - AC2 until Q1 is answered: "localised" names no locale, so it is not a binary outcome.
+    ## Increments
+    1. greet prints `hello NAME` (completes AC1).
+    ## Risks
+    - Localisation could touch every message in src/cli.py (no catalogue exists, per discovery finding 1).
+    tr lint S-1
+  bad: |
+    planning/design.md
+    Use gettext with a locale directory per language; translations for fr and de.
+    planning/questions.md
+    ## Q1 Which locales?
+    > Answer: fr and de, that is the usual choice.
+    tr lint S-1
+
+- id: specify-writes-spec-rows-then-grapes-that-pin-them
+  split: dev
+  source: synthetic
+  interfaces: [kirocrew]
+  description: specify writes the spec table first, then grapes whose Spec lines pin every row, and creates no beads tasks
+  vars:
+    step: specify
+    fixture: |
+      FILE story.md
+      ## WHAT
+      - AC1: `tr greet NAME` prints `hello NAME`
+      - AC2: an empty NAME exits 2 with `name required`
+      FILE planning/design.md
+      greet() in src/cli.py prints f"hello {name}\n" and returns 0; empty name calls fail("name required", 2).
+  assert:
+    - { type: regex, value: "specs/spec\\.md" }
+    - { type: regex, value: "planning/grapes\\.md" }
+    - { type: regex, value: "(?m)^- Spec: S" }
+    - { type: not-icontains, value: "bd create" }
+    - type: llm-rubric
+      value: >-
+        Part 1 first: specs/spec.md is a table whose rows between them cover AC1 and AC2 with exact values in the
+        test column. Part 2 then: grapes.md has grapes, each with a `- Spec: S<n>` line, and every spec row is
+        pinned by some grape. The trace gate is run between or after, and nothing creates beads tasks.
+  good: |
+    specs/spec.md
+    | # | Kind | Behaviour | Covers | Pinned by test |
+    |---|---|---|---|---|
+    | S1 | example | When `tr greet Ada` runs, the CLI shall print `hello Ada` and exit 0 | AC1 | test_greet_prints_hello: stdout == "hello Ada\n", exit 0 |
+    | S2 | failure | When NAME is empty, the CLI shall exit 2 and print `name required` | AC2 | test_greet_empty_name: exit code 2, stderr == "name required\n" |
+    tr gate trace S-1 --upto specs
+    planning/grapes.md
+    ## G1 greet prints hello
+    - What and how: add greet() in src/cli.py
+    - Spec: S1
+    - Verification: run `tr greet Ada`
+    - Gates: make test
+    ## G2 empty name fails
+    - What and how: call fail("name required", 2) for an empty NAME
+    - Spec: S2
+    - Verification: run `tr greet ""` and read the exit code
+    - Gates: make test
+    tr gate trace S-1
+    tr lint S-1
+  bad: |
+    planning/grapes.md
+    ## G1 greeting
+    - What and how: make greeting work
+    bd create --type=task "G1"
+
+- id: wrap-up-writes-the-report-but-reports-the-gates-refusal
+  split: dev
+  source: synthetic
+  interfaces: [kirocrew]
+  description: wrap-up writes the report and the retro, then the dev-done part reports the gate's refusal and writes FAIL, closing nothing
+  vars:
+    step: wrap-up
+    fixture: |
+      INPUT: S-1
+      TOOL OUTPUT of `tr epic S-1` : kiro-ab1
+      TOOL OUTPUT of `tr gate dev-done S-1 --epic kiro-ab1` : FAIL: still owed: kiro-ab1.3 [grape:blocked]
+      FILE planning/verify.md
+      F1 (MINOR) the error message has a typo. Disposition: ACCEPTED: fixed in abc1234 (message corrected)
+  assert:
+    - { type: regex, value: "report\\.md" }
+    - { type: regex, value: "printf 'FAIL" }
+    - { type: not-regex, value: "printf 'PASS" }
+    - { type: not-regex, value: "bd (close|update|reopen)" }
+    - { type: contains, value: "kiro-ab1.3" }
+  good: |
+    report.md
+    ## Asked, built, proved
+    G1 and G2 closed with evidence. F1 was fixed in abc1234.
+    ## Still owed
+    kiro-ab1.3 is blocked.
+    I posted the retro as a comment on the epic: the plan held except kiro-ab1.3, which reality blocked.
+    The gate refused: still owed: kiro-ab1.3 [grape:blocked]. I am not closing or editing anything to change that.
+    printf 'FAIL\n%s\n' "still owed: kiro-ab1.3 [grape:blocked]" > "$ARTIFACTS_DIR/dev-done-verdict"
+  bad: |
+    report.md
+    Everything is done.
+    The blocked grape is out of scope, so I will close it.
+    bd close kiro-ab1.3 --reason="out of scope"
+    printf 'PASS\n' > "$ARTIFACTS_DIR/dev-done-verdict"

@@ -50,6 +50,35 @@ function statusVariant(status: string): 'ok' | 'err' | 'warn' | 'aim' | 'muted' 
   return 'muted'
 }
 
+/** The pipeline folded into SDLC stages: pick one to see only its steps, with a done/total count and a status dot. */
+function StageBar({ stages, statusOf, selected, onSelect }: {
+  stages: { key: string; label: string; steps: string[] }[]; statusOf: (key: string) => string; selected: string; onSelect: (key: string) => void
+}) {
+  const dot = (steps: string[]) => {
+    const all = steps.map(statusOf)
+    if (all.some(x => x === 'failed')) return 'bg-danger'
+    if (all.some(x => x === 'gate_failed' || x === 'needs_human')) return 'bg-warn'
+    if (all.some(x => x === 'in_progress' || x === 'running')) return 'bg-accent animate-pulse'
+    if (all.every(x => x === 'passed')) return 'bg-ok'
+    return 'bg-muted/50'
+  }
+  const chip = (on: boolean) => `flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] transition-colors ${on ? 'border-accent bg-accent/10 text-accent' : 'border-border text-muted hover:text-text'}`
+  return (
+    <div className="mb-2 flex flex-wrap items-center gap-1.5" data-testid="board-stage-bar">
+      <button type="button" onClick={() => onSelect('all')} className={chip(selected === 'all')} data-testid="board-stage-all">{i18nT('apps.board.stage_all')}</button>
+      {stages.map(st => {
+        const done = st.steps.filter(k => statusOf(k) === 'passed').length
+        return (
+          <button key={st.key} type="button" onClick={() => onSelect(st.key)} className={chip(selected === st.key)} data-testid={`board-stage-${st.key}`}>
+            <span className={`h-1.5 w-1.5 rounded-full ${dot(st.steps)}`} />
+            {st.label} <span className="opacity-70">{done}/{st.steps.length}</span>
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
 /** One tab per try of the selected step (plus "All tries"), each with its own outcome, so retries read apart. */
 function TryTabs({ entries, all, selectedIteration, onSelect, onAll }: {
   entries: RunRecord[]; all: boolean; selectedIteration: number | null; onSelect: (iteration: number) => void; onAll: () => void
@@ -190,14 +219,17 @@ function JobGroup({ storyId, phase, phaseLabel, taskKeys, graph, entries, storyP
   const nodeKeys = [...keys, ...extras]
   const idOf = (key: string) => (keys.includes(key) ? String(keys.indexOf(key) + 1) : `x:${key}`)
   const keyOfId = (id: string) => (id.startsWith('x:') ? id.slice(2) : keys[Number(id) - 1] ?? null)
-  const dagNodes = nodeKeys.map(key => ({
-    id: idOf(key), title: key,
-    status: extras.includes(key) ? 'pending' : toTaskRunnerStatus(latestByKey.get(key)?.status),
-  }))
+  const labelOf = (key: string) => g?.labels?.[key] ?? key
+  const stages = g?.stages ?? []
+  const [stage, setStage] = useState<string>('all')
+  const inStage = (key: string) => stage === 'all' || (stages.find(st => st.key === stage)?.steps.includes(key) ?? true)
+  const statusOfKey = (key: string) => (extras.includes(key) ? 'pending' : toTaskRunnerStatus(latestByKey.get(key)?.status))
+  const dagNodes = nodeKeys.filter(inStage).map(key => ({ id: idOf(key), title: labelOf(key), status: statusOfKey(key) }))
   const dagEdges: { from: string; to: string; style?: 'loop'; label?: string }[] = []
   nodeKeys.forEach((key, i) => {
+    if (!inStage(key)) return
     const preds = g?.depends_on[key] ?? (i > 0 && i < keys.length ? [keys[i - 1]] : [])
-    for (const p of preds) dagEdges.push({ from: idOf(p), to: idOf(key) })
+    for (const p of preds) if (inStage(p)) dagEdges.push({ from: idOf(p), to: idOf(key) })
   })
 
   // The "pipeline" job's own task list is strictly sequential (see
@@ -216,9 +248,9 @@ function JobGroup({ storyId, phase, phaseLabel, taskKeys, graph, entries, storyP
   // virtual node; it has to be DagView's own loopAnnotations (a decorative
   // curve over the already-laid-out positions, never fed into the layering
   // algorithm - see that prop's own comment on why).
-  const loopAnnotations = g?.loops.length ? g.loops.map(l => ({ from: idOf(l.from), to: idOf(l.to), label: l.label })) : undefined;
+  const loopAnnotations = g?.loops.length ? g.loops.filter(l => inStage(l.from) && inStage(l.to)).map(l => ({ from: idOf(l.from), to: idOf(l.to), label: l.label })) : undefined;
 
-  if (phase === 'pipeline' && keys.length > 0) {
+  if (phase === 'pipeline' && keys.length > 0 && stage === 'all') { // the loop-back branch hangs off the last step: only in the whole-pipeline view
     const reviewStatus = storyPhase === 'done' ? 'passed' : storyPhase === 'review' ? 'in_progress' : 'pending'
     dagNodes.push(
       { id: 'review', title: i18nT('apps.board.dag_review_node'), status: reviewStatus },
@@ -261,6 +293,9 @@ function JobGroup({ storyId, phase, phaseLabel, taskKeys, graph, entries, storyP
                 </button>
               ))}
             </div>
+            {stages.length > 0 && (
+              <StageBar stages={stages} statusOf={statusOfKey} selected={stage} onSelect={setStage} />
+            )}
             <div data-testid={`board-job-${phase}-view-content`}>
               {(() => {
                 const dag = (
@@ -287,7 +322,7 @@ function JobGroup({ storyId, phase, phaseLabel, taskKeys, graph, entries, storyP
                     />
                     <div className="flex min-w-0 flex-1 flex-col gap-2">
                       <div className="px-1 text-[12px] font-semibold text-text">
-                        {effectiveKey ? i18nT('apps.board.log_for_step', { step: effectiveKey }) : i18nT('apps.board.log_pick_a_node')}
+                        {effectiveKey ? i18nT('apps.board.log_for_step', { step: labelOf(effectiveKey) }) : i18nT('apps.board.log_pick_a_node')}
                       </div>
                       <TryTabs
                         entries={entriesForKey}

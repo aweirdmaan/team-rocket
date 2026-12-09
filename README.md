@@ -190,8 +190,13 @@ and runs every gate itself, so it believes an exit code and never a subagent's w
 
 `interfaces/kirocrew/` is an App Kit app over the same core. Install it from a local path (`kirocrew app ...`).
 One install is one team-rocket project: `<app data>/projects/default/{repos,work-items/<KEY>}`, and a story's clone is
-`repos/<KEY>`. `backend/engine.py` runs `core/pipeline.json` (the same step list, roles and gates every host uses), one
-agent turn per step, and decides every advance from `tr` gates, never from what an agent says.
+`repos/<KEY>`. `backend/engine.py` runs `backend/pipeline.json`, one agent turn per node, and decides every advance from `tr` gates,
+never from what an agent says. That file is `core/pipeline.json` with the steps one agent does back to back folded into
+single nodes (`interfaces/kirocrew/compose.json`): `analyze` (discover, groom), `specify` (specs, grapes) and `wrap-up`
+(report, retro, dev-done). A review boundary is never folded, so an author never reviews their own work. The parts stay
+the source and are tested one by one; `scripts/build_kirocrew.py` composes them into the node's skill. Archon and the
+Claude plugin keep the fine-grained steps. The board shows each step by its SDLC name and groups them into stages
+(`graph.labels` and `graph.stages` in `core/pipeline.json`).
 
 - A grape review is a turn the engine runs: the implement iteration ends with `GRAPE_REVIEW=<task id>`; the engine runs
   jessie in review mode, an author turn that answers her findings, jessie in confirm mode, then `tr gate grape-review`.

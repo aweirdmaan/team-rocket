@@ -113,7 +113,7 @@ def steps(
 ) -> Task:
     """Step cases against one interface's prompts. `variant=broken` swaps in a prompt with its
     instructions removed (every case should then fail: see discriminate.py)."""
-    cases = checks.select(checks.load_cases(), split, step)
+    cases = checks.select(checks.load_cases(), split, step, interface)
     if not cases:
         raise ValueError(f"no cases for step={step!r} split={split!r}")
     samples = [Sample(id=c["id"], input="FIXTURE\n=======\n" + checks.case_fixture(c) + "\n\nDo the step now.", metadata=_meta(c)) for c in cases]

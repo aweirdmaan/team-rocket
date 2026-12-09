@@ -115,6 +115,9 @@ def load_cases(directory: Path = CASES_DIR, files: Sequence[str] = CASE_FILES) -
             for a in c["assert"]:
                 if a["type"] != RUBRIC and a["type"] not in _TEXT_CHECKS:
                     raise ValueError(f"{where} uses unknown check {a['type']!r}")
+            for i in c.get("interfaces") or []:
+                if i not in INTERFACES:
+                    raise ValueError(f"{where}: interfaces names {i!r}; one of {', '.join(INTERFACES)}")
             c["_dir"] = str(directory)
             cases.append(c)
     return cases
@@ -146,9 +149,14 @@ def guard_split(split: Optional[str]) -> Optional[str]:
     return split
 
 
-def select(cases: List[dict], split: Optional[str] = None, step: Optional[str] = None) -> List[dict]:
+def runs_on(case: dict, interface: Optional[str]) -> bool:
+    """A case runs on every interface unless it lists `interfaces` (a step only one interface has, such as a folded node)."""
+    return interface is None or not case.get("interfaces") or interface in case["interfaces"]
+
+
+def select(cases: List[dict], split: Optional[str] = None, step: Optional[str] = None, interface: Optional[str] = None) -> List[dict]:
     split = guard_split(split)
-    return [c for c in cases if split in (None, c["split"]) and step in (None, c["vars"]["step"])]
+    return [c for c in cases if split in (None, c["split"]) and step in (None, c["vars"]["step"]) and runs_on(c, interface)]
 
 
 def step_prompt(interface: str, step: str, variant: str = "shipped") -> str:

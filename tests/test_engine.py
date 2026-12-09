@@ -20,7 +20,7 @@ def load(name, path):
 
 tr = load("tr", ROOT / "core" / "tr" / "tr.py")
 engine = load("engine", BACKEND / "engine.py")
-PIPELINE = json.loads((ROOT / "core" / "pipeline.json").read_text())
+PIPELINE = json.loads((ROOT / "interfaces" / "kirocrew" / "backend" / "pipeline.json").read_text())  # the nodes the board runs
 PROJECT = "default"
 
 
@@ -171,7 +171,7 @@ class PlanTests(Harness):
 
     def test_open_questions_stop_the_plan_before_anything_is_designed_on_them(self):
         self.hooks["gather"] = self.write_epic
-        self.hooks["discover"] = self.ask(False)
+        self.hooks["analyze"] = self.ask(False)
         out = self.play()
         self.assertEqual((out["state"], out["step"]), ("needs_human", "challenge"))
         self.assertIn("answer the open questions", out["reason"])
@@ -189,7 +189,7 @@ class PlanTests(Harness):
 
     def test_answered_questions_let_the_plan_continue_past_the_stop(self):
         self.hooks["gather"] = self.write_epic
-        self.hooks["discover"] = self.ask(False)
+        self.hooks["analyze"] = self.ask(False)
         self.play()
         self.dir.joinpath("planning", "questions.md").write_text("## Q1 Which system?\nEvidence: none.\n> Answer: tr\n")
         self.calls.clear()
@@ -244,7 +244,7 @@ class PlanTests(Harness):
 
     def test_the_reviews_are_the_pipeline_steps_between_the_authors(self):
         plan = PIPELINE["plan"]
-        for a, b in (("groom", "challenge"), ("challenge", "reconcile"), ("critique", "revise"), ("grapes", "amigo-product")):
+        for a, b in (("analyze", "challenge"), ("challenge", "reconcile"), ("critique", "revise"), ("specify", "amigo-product")):
             self.assertEqual(plan.index(b), plan.index(a) + 1, (a, b))
         self.assertEqual(plan[-1], "amigos-answer")
 
@@ -268,7 +268,7 @@ class PlanTests(Harness):
         out = self.play()
         self.assertEqual((out["state"], out["step"]), ("needs_human", "revise"))
         self.assertIn("F1 rejected a BLOCKER", out["reason"])
-        self.assertNotIn("specs", self.steps())
+        self.assertNotIn("specify", self.steps())
 
     def test_a_refused_plan_gate_never_reaches_approval(self):
         self.hooks["gather"] = self.write_epic
@@ -294,11 +294,11 @@ class BuildTests(Harness):
         self.at("approval")
         self.hooks["confirm"] = self.verdict("confirm-verdict")
         self.hooks["pr"] = self.pr_body()
-        self.hooks["dev-done"] = self.verdict("dev-done-verdict")
+        self.hooks["wrap-up"] = self.verdict("dev-done-verdict")
         out = self.play(self.pipe(self.work))
         self.assertEqual(out["state"], "done")
         self.assertEqual(
-            self.steps(), ["handover", "implement", "verify", "fix", "confirm", "pr", "report", "retro", "dev-done"]
+            self.steps(), ["handover", "implement", "verify", "fix", "confirm", "pr", "wrap-up"]
         )
         self.assertEqual(
             self.gate_calls,
@@ -310,7 +310,7 @@ class BuildTests(Harness):
         self.status = ["CONTINUE", "CONTINUE", "COMPLETE"]
         self.hooks["confirm"] = self.verdict("confirm-verdict")
         self.hooks["pr"] = self.pr_body()
-        self.hooks["dev-done"] = self.verdict("dev-done-verdict")
+        self.hooks["wrap-up"] = self.verdict("dev-done-verdict")
         self.play(self.pipe(self.work))
         self.assertEqual(self.steps().count("implement"), 3)
         self.assertEqual(self.gate_calls[0], "build")
@@ -358,7 +358,7 @@ class BuildTests(Harness):
         out = self.play(self.pipe(self.work))
         self.assertEqual((out["state"], out["step"]), ("needs_human", "pr"))
         self.assertIn("pr-bodies", out["reason"])
-        self.assertNotIn("report", self.steps())
+        self.assertNotIn("wrap-up", self.steps())
 
     def test_every_pr_body_goes_through_the_cites_gate(self):
         self.at("pr")
@@ -369,11 +369,11 @@ class BuildTests(Harness):
         self.assertIn("ghost.py", out["reason"])
 
     def test_dev_done_needs_a_pass_verdict_and_the_tool_sets_done(self):
-        self.at("dev-done")
+        self.at("wrap-up")
         out = self.play(self.pipe(self.work))
-        self.assertEqual((out["state"], out["step"]), ("needs_human", "dev-done"))
+        self.assertEqual((out["state"], out["step"]), ("needs_human", "wrap-up"))
         self.assertNotIn("transition:done", self.gate_calls)
-        self.hooks["dev-done"] = self.verdict("dev-done-verdict")
+        self.hooks["wrap-up"] = self.verdict("dev-done-verdict")
         self.assertEqual(self.play(self.pipe(self.work))["state"], "done")
         self.assertIn("transition:done", self.gate_calls)
 
@@ -404,7 +404,7 @@ class ReviewRoundTests(Harness):
         self.assertEqual((out["state"], out["reason"]), ("needs_human", "R1 is still open"))
 
     def test_a_round_never_moves_the_pipeline_state(self):
-        self.at("dev-done")
+        self.at("wrap-up")
         before = (self.dir / "pipeline-state.json").read_text()
         self.round()
         self.assertEqual((self.dir / "pipeline-state.json").read_text(), before)
@@ -505,7 +505,7 @@ class TurnTests(Harness):
     def test_every_pipeline_step_has_a_skill_and_a_role(self):
         for step in PIPELINE["plan"] + PIPELINE["build"]:
             self.assertIn(step, PIPELINE["roles"])
-            self.assertTrue((ROOT / "core" / "steps" / f"{step}.md").is_file(), step)
+            self.assertTrue((ROOT / "interfaces" / "kirocrew" / "skills" / f"team-rocket-{step}" / "SKILL.md").is_file(), step)
 
     def test_every_gate_names_a_step_and_a_gate_the_engine_runs(self):
         known = {"review", "plan", "handover", "build", "ship", "cites"}

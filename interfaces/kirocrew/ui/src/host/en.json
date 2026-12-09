@@ -142,5 +142,6 @@
  "apps.board.restart_pause_first": "Pause the pipeline first.",
  "apps.board.restart_planning_hint": "Plan again from discover, using your answers and notes",
  "apps.board.restart_implementation_hint": "Skip planning: redo the approval check and build",
- "apps.board.try_all": "All tries"
+ "apps.board.try_all": "All tries",
+ "apps.board.stage_all": "All stages"
 }
